@@ -57,6 +57,27 @@ class App(unittest.IsolatedAsyncioTestCase):
             self.assertIn("error", (await self.check(text))[0])
         self.assertEqual(await (await self.client.get("/api/history")).json(), [])
 
+    async def test_older_reports(self):
+        store = self.client.app[main.STORE]
+        for i in range(205):
+            store.add({"created_at": main.now(), "kind": "domain", "title": f"r{i}", "overall": "act",
+                       "results": [main.result("x", [checks.finding("A", "identity", "act", "T", "D")])]})
+
+        async def page(query=""):
+            return [r["title"] for r in await (await self.client.get("/api/history" + query)).json()]
+        first = await (await self.client.get("/api/history")).json()
+        self.assertEqual((len(first), first[-1]["title"]), (200, "r5"))
+        last = first[-1]["id"]
+        self.assertEqual((await self.client.delete(f"/api/history/{last}")).status, 200)
+        self.assertEqual(await page(f"?before={last}"), ["r4", "r3", "r2", "r1", "r0"])  # none skipped
+        oldest = f"/api/history/{last - 5}"
+        self.assertEqual((await (await self.client.get(oldest)).json())["title"], "r0")
+        self.assertEqual((await self.client.delete(oldest)).status, 200)
+        self.assertEqual(await page(f"?before={last}"), ["r4", "r3", "r2", "r1"])
+        self.assertEqual(await page("?before=1"), [])
+        for bad in ("", "x", "-1", "1" * 13):
+            self.assertEqual((await self.client.get(f"/api/history?before={bad}")).status, 400)
+
     async def test_other_sites_blocked(self):
         r = await self.client.get("/api/history", headers={"Host": "evil.example"})
         self.assertEqual(r.status, 403)
