@@ -65,6 +65,10 @@ def verdict(overall, findings, targets=1, failed=0):
     acts = [f for f in findings if f["status"] == "act"]
     untested = sum(f["status"] == "unknown" for f in findings)
     where = f" across {targets} targets" if targets > 1 else ""
+
+    def rated(*statuses):
+        """Ratings of the single items in findings with these statuses."""
+        return {i["status"] for f in findings if f["status"] in statuses for i in f["items"]} & keys.ORDER.keys()
     if overall == "act":
         head = f"{len(acts)} thing{'s' if len(acts) != 1 else ''} to act on now{where}"
         line = ("Start with key exchange: it protects traffic that could be recorded today."
@@ -74,8 +78,10 @@ def verdict(overall, findings, targets=1, failed=0):
         head, line = f"Fine for now, not finished{where}", "Nothing urgent, but some parts still rely on stopgap algorithms."
     elif overall == "ok":
         head, line = f"Ready for post-quantum{where}", "Everything we could rate uses post-quantum algorithms."
-    elif any(f["status"] == "ok" for f in findings):
-        head, line = "No problems found, but not everything was checked", "Everything we could rate uses post-quantum algorithms."
+    elif rated("unknown") or any(f["status"] == "ok" for f in findings):
+        head = "Not everything could be rated" if rated("unknown") else "No problems found, but not everything was checked"
+        line = ("Everything we could rate uses post-quantum algorithms." if rated("unknown", "ok") <= {"ok"} else
+                "Some of what we could rate isn't post-quantum.")
     else:
         head, line = "Nothing to rate", "We didn't find any keys or services we could assess."
     if failed:
