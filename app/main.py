@@ -139,7 +139,7 @@ async def check(request):
     if kind not in pdf.KIND or not isinstance(text, str):
         raise checks.BadTarget("Malformed request.")
     targets = ["Pasted keys"] if kind == "paste" else split_targets(text)
-    pasted = accounts.scan_paste(text) if kind == "paste" else None
+    pasted = await asyncio.to_thread(accounts.scan_paste, text) if kind == "paste" else None
 
     response = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
     await response.prepare(request)

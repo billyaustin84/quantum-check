@@ -39,7 +39,7 @@ tr { break-inside: avoid; }
 .finding .badge { float: right; }
 .finding h4 { font-size: 10pt; margin: 0 0 1mm; }
 .finding .area { font-size: 8pt; color: #55635f; }
-.finding table { font-size: 8pt; } .finding tr:last-child td { border-bottom: 0; }
+.finding table { font-size: 8pt; table-layout: fixed; } .finding tr:last-child td { border-bottom: 0; }
 .value { font-family: "DejaVu Sans Mono", monospace; font-size: 7.5pt; }
 .about { break-inside: avoid; margin-top: 10mm; font-size: 8.5pt; }
 a { color: #1d4e4a; }

@@ -171,7 +171,7 @@ const RUN = {
   domain: (f, progress) => check("domain", f.get("targets"), progress),
   account: (f, progress) => check(f.get("kind"), f.get("targets"), progress),
   paste: (f, progress) => {
-    if (/BEGIN (?:[A-Z]{1,16} ){0,4}PRIVATE KEY|PuTTY-User-Key-File/.test(f.get("targets"))) throw new Error("That contains a private key. It was not sent. Paste public keys only.");
+    if (/BEGIN (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY|PuTTY-User-Key-File/.test(f.get("targets"))) throw new Error("That contains a private key. It was not sent. Paste public keys only.");
     return check("paste", f.get("targets"), progress);
   },
   browser: checkBrowser,

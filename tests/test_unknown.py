@@ -43,7 +43,7 @@ class Unknown(unittest.IsolatedAsyncioTestCase):
 
     def test_pasted_keys(self):
         for statuses, want in CASES:
-            with mock.patch.object(keys, "scan_text", lambda _: [rated(s, name="k") for s in statuses]):
+            with mock.patch.object(keys, "scan_text", lambda _: ([rated(s, name="k") for s in statuses], 0)):
                 [f] = accounts.scan_paste("")
             self.check(f, statuses, want)
 
