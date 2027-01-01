@@ -108,7 +108,8 @@ def ssh_public_key(text):
 
 # ---------------------------------------------------------------- OpenPGP
 
-PGP_RE = re.compile(r"-----BEGIN PGP PUBLIC KEY BLOCK-----((?:(?!-----).)*)-----END PGP PUBLIC KEY BLOCK-----", re.S)
+# The body may contain single dashes (armour headers such as "Comment: a-b") but never five in a row.
+PGP_RE = re.compile(r"-----BEGIN PGP PUBLIC KEY BLOCK-----([^-]*(?:-{1,4}[^-]+)*)-----END PGP PUBLIC KEY BLOCK-----", re.S)
 PGP_OIDS = {
     "2a8648ce3d030107": ("P-256", 256), "2b81040022": ("P-384", 384), "2b81040023": ("P-521", 521),
     "2b06010401da470f01": ("Ed25519", 256), "2b060104019755010501": ("X25519", 256),
