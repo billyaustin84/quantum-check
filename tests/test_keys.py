@@ -3,6 +3,7 @@ import subprocess
 import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from app import checks, keys
 
@@ -172,6 +173,21 @@ class Private(unittest.IsolatedAsyncioTestCase):
         for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1"):
             with self.assertRaises(checks.BadTarget, msg=ip):
                 await checks.address(ip)
+
+    async def test_wrapped_private_addresses_blocked(self):
+        for ip in ("64:ff9b::127.0.0.1", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1", "64:ff9b::169.254.169.254",
+                   "64:ff9b::224.0.0.1", "64:ff9b:1::8.8.8.8", "2002:7f00:1::"):
+            with self.assertRaises(checks.BadTarget, msg=ip):
+                await checks.address(ip)
+            with mock.patch.object(checks, "lookup", mock.AsyncMock(side_effect=[[], [SimpleNamespace(address=ip)]])):
+                with self.assertRaises(checks.BadTarget, msg=ip):
+                    await checks.address("x.example")
+            with mock.patch.object(checks, "ALLOW_PRIVATE", True):
+                self.assertTrue(await checks.address(ip))
+
+    async def test_public_addresses_allowed(self):
+        for ip in ("64:ff9b::808:808", "8.8.8.8", "2606:4700::1"):
+            self.assertEqual(await checks.address(ip), ip)
 
 
 if __name__ == "__main__":
