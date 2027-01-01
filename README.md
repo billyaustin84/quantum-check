@@ -161,7 +161,7 @@ docker compose exec quantum-check python -m unittest
 Dependencies are pinned by hash. To change one, edit `requirements.in` and regenerate `requirements.txt`:
 
 ```sh
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/w" -w /w python:3.14-slim-trixie sh -c \
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/w" -w /w python:3.15-slim-trixie sh -c \
   "pip install -q pip-tools && python -m piptools compile --generate-hashes --strip-extras requirements.in"
 ```
 
