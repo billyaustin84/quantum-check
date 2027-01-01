@@ -71,9 +71,9 @@
       <dt><span class="badge interim">Stopgap</span></dt>
       <dd>RSA of 2048 bits or more, P-384 or P-521. Acceptable for now. NIST deprecates all of these after 2030 and disallows them after 2035.</dd>
       <dt><span class="badge act">Act now</span></dt>
-      <dd>No post-quantum key exchange, a 256-bit curve (P-256, X25519, Ed25519), or an algorithm that is already too weak.</dd>
+      <dd>No post-quantum key exchange, any elliptic curve other than P-384 or P-521 (such as P-256, X25519, Ed25519 or Ed448), or an algorithm that is already too weak.</dd>
     </dl>
-    <p><strong>Why 256-bit curves are marked “Act now”.</strong> In December 2026 the NSA advised moving to post-quantum cryptography immediately, and listed elliptic curves other than P-384 and P-521 among the algorithms to find. Chrome, Let's Encrypt and OpenSSH then moved away from P-256 or Ed25519. No attack has been published, and the official line is that there is no immediate, widespread threat.</p>
+    <p><strong>Why most elliptic curves are marked “Act now”.</strong> In December 2026 the NSA advised moving to post-quantum cryptography immediately, and listed elliptic curves other than P-384 and P-521 among the algorithms to find. Chrome, Let's Encrypt and OpenSSH then moved away from P-256 or Ed25519. No attack has been published, and the official line is that there is no immediate, widespread threat.</p>
     <p>Sources:
       <a href="https://words.filippo.io/nsa-advisory/">analysis of the NSA advisory</a>,
       <a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/">Chrome</a>,

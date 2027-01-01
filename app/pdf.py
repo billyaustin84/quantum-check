@@ -49,9 +49,9 @@ ABOUT = """<section class="about"><h2>How to read this report</h2>
 <p><span class="badge ok">Ready</span> Uses post-quantum algorithms: ML-KEM for key exchange, or ML-DSA for signatures.</p>
 <p><span class="badge interim">Stopgap</span> RSA of 2048 bits or more, P-384 or P-521. Acceptable for now. NIST deprecates
 these after 2030 and disallows them after 2035.</p>
-<p><span class="badge act">Act now</span> No post-quantum key exchange, a 256-bit curve (P-256, X25519, Ed25519), or an
-algorithm that is already too weak. The NSA's December 2026 advisory and the responses from Chrome, Let's Encrypt and
-OpenSSH moved 256-bit curves into this group. No attack has been published.</p>
+<p><span class="badge act">Act now</span> No post-quantum key exchange, any elliptic curve other than P-384 or P-521
+(such as P-256, X25519, Ed25519 or Ed448), or an algorithm that is already too weak. The NSA's December 2026 advisory and
+the responses from Chrome, Let's Encrypt and OpenSSH moved these curves into this group. No attack has been published.</p>
 <p class="muted">Sources: <a href="https://words.filippo.io/nsa-advisory/">words.filippo.io/nsa-advisory</a> ·
 <a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/">blog.google (Chrome)</a> ·
 <a href="https://letsencrypt.org/2026/12/03/crypto-algorithms">letsencrypt.org</a> ·
