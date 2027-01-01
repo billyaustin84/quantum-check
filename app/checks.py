@@ -75,6 +75,18 @@ async def lookup(name, rtype, tcp=False):
         return []
 
 
+# Addresses here carry an IPv4 address, which a NAT64 gateway connects to. Networks can also choose a prefix of their
+# own for this. Those look like any other public address, so they can't be recognised.
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _is_public(ip):
+    addr = ipaddress.ip_address(ip)
+    if addr in NAT64:
+        addr = ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+    return addr.is_global and not addr.is_multicast
+
+
 async def address(host):
     """Resolve once and connect to that address, so a later DNS answer can't redirect us."""
     try:
@@ -91,8 +103,7 @@ async def address(host):
     if not ips:
         raise NoAddress(f"{host} has no IP address in DNS")
     for ip in ips:
-        addr = ipaddress.ip_address(ip)
-        if ALLOW_PRIVATE or (addr.is_global and not addr.is_multicast):
+        if ALLOW_PRIVATE or _is_public(ip):
             return ip
     raise BadTarget(f"{host} points to a private address. Set ALLOW_PRIVATE=1 to scan internal hosts.")
 
