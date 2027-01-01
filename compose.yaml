@@ -1,0 +1,19 @@
+services:
+  quantum-check:
+    build: .
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"   # this machine only
+    environment:
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}     # optional: raises GitHub's 60 requests/hour limit
+      ALLOW_PRIVATE: ${ALLOW_PRIVATE:-}   # set to 1 to scan private/internal addresses
+      DNS_SERVERS: ${DNS_SERVERS:-1.1.1.1,8.8.8.8}
+    volumes:
+      - history:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+
+volumes:
+  history:   # kept by 'docker compose down'; removed by 'docker compose down -v'

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantum check</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231d4e4a'/%3E%3Cpath d='M5 8V6a3 3 0 0 1 6 0v2M4 8h8v5H4z' fill='none' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Quantum check</h1>
+    <p>Find out which of your keys and connections are ready for post-quantum cryptography, and which to replace first.</p>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="What to check">
+    <button role="tab" id="tab-domain" aria-controls="panel-domain" aria-selected="true">Domain</button>
+    <button role="tab" id="tab-account" aria-controls="panel-account" aria-selected="false" tabindex="-1">Git account</button>
+    <button role="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="false" tabindex="-1">Paste keys</button>
+    <button role="tab" id="tab-browser" aria-controls="panel-browser" aria-selected="false" tabindex="-1">This browser</button>
+    <button role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false" tabindex="-1">History</button>
+  </div>
+
+  <form id="panel-domain" role="tabpanel" aria-labelledby="tab-domain">
+    <label for="target">Domains</label>
+    <div class="row">
+      <textarea id="target" name="targets" rows="1" placeholder="example.com, example.org, mail.example.net:993" autocapitalize="none" spellcheck="false" required></textarea>
+      <button class="go">Check domains</button>
+    </div>
+    <p class="hint">Separate several with commas, up to 50. Tests the website, mail servers, DKIM, SSH and DNSSEC, or just TLS if you give a port. <strong>Only scan systems you own or are authorised to test.</strong></p>
+  </form>
+
+  <form id="panel-account" role="tabpanel" aria-labelledby="tab-account" hidden>
+    <label for="username">Usernames</label>
+    <div class="row">
+      <select name="kind" aria-label="Service"><option value="github">GitHub</option><option value="gitlab">GitLab.com</option></select>
+      <textarea id="username" name="targets" rows="1" placeholder="octocat, torvalds" autocapitalize="none" spellcheck="false" required></textarea>
+      <button class="go">Check accounts</button>
+    </div>
+    <p class="hint">Separate several with commas. Reviews the SSH and GPG public keys each account publishes. GitHub allows about 20 account checks an hour without a token.</p>
+  </form>
+
+  <form id="panel-paste" role="tabpanel" aria-labelledby="tab-paste" hidden>
+    <label for="text">Public keys</label>
+    <textarea id="text" name="targets" rows="7" spellcheck="false" placeholder="ssh-ed25519 AAAA…" required></textarea>
+    <div class="row end"><button class="go">Check keys</button></div>
+    <p class="hint">Paste authorized_keys, known_hosts, *.pub files, PEM certificates or PGP public keys. They stay on this machine, and only the ratings go in the history. Never paste private keys.</p>
+  </form>
+
+  <form id="panel-browser" role="tabpanel" aria-labelledby="tab-browser" hidden>
+    <p class="lead">See whether this browser uses post-quantum key exchange when a site supports it.</p>
+    <div class="row"><button class="go">Check this browser</button></div>
+    <p class="hint">Makes one request from your browser to www.cloudflare.com, which reports the key exchange it saw. Not saved to the history.</p>
+  </form>
+
+  <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+    <p class="hint" id="history-empty" hidden>No reports yet. Checks you run are saved here, on this machine.</p>
+    <table id="history"><tbody></tbody></table>
+  </div>
+
+  <p id="status" role="status"></p>
+  <section id="report" tabindex="-1" aria-label="Report" hidden></section>
+
+  <details class="about">
+    <summary>How the ratings work</summary>
+    <dl>
+      <dt><span class="badge ok">Ready</span></dt>
+      <dd>Uses post-quantum algorithms: ML-KEM for key exchange, or ML-DSA for signatures.</dd>
+      <dt><span class="badge interim">Stopgap</span></dt>
+      <dd>RSA of 2048 bits or more, P-384 or P-521. Acceptable for now. NIST deprecates all of these after 2030 and disallows them after 2035.</dd>
+      <dt><span class="badge act">Act now</span></dt>
+      <dd>No post-quantum key exchange, a 256-bit curve (P-256, X25519, Ed25519), or an algorithm that is already too weak.</dd>
+    </dl>
+    <p><strong>Why 256-bit curves are marked “Act now”.</strong> In December 2026 the NSA advised moving to post-quantum cryptography immediately, and listed elliptic curves other than P-384 and P-521 among the algorithms to find. Chrome, Let's Encrypt and OpenSSH then moved away from P-256 or Ed25519. No attack has been published, and the official line is that there is no immediate, widespread threat.</p>
+    <p>Sources:
+      <a href="https://words.filippo.io/nsa-advisory/">analysis of the NSA advisory</a>,
+      <a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/">Chrome</a>,
+      <a href="https://letsencrypt.org/2026/12/03/crypto-algorithms">Let's Encrypt</a>,
+      <a href="https://www.openssh.org/releasenotes.html">OpenSSH 10.7</a>,
+      <a href="https://doi.org/10.6028/NIST.IR.8547">NIST IR 8547</a>,
+      <a href="https://www.ncsc.gov.uk/guidance/pqc-migration-timelines">UK NCSC timelines</a>.
+      Guidance is changing quickly; these rules were written on 1 January 2027.</p>
+  </details>
+
+  <footer>Made by <a href="https://github.com/billyaustin84">billyaustin84</a> · MIT License</footer>
+</main>
+</body>
+</html>

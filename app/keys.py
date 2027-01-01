@@ -1,0 +1,268 @@
+"""Recognise public keys and rate their algorithms.
+
+Ratings (see README for the sources behind them):
+  ok       post-quantum
+  interim  classical, but an accepted stopgap (RSA >= 2048, P-384, P-521)
+  act      replace now (256-bit curves, short RSA, DSA)
+  info / unknown  not rated
+"""
+import base64
+import binascii
+import hashlib
+import re
+import subprocess
+
+ORDER = {"act": 3, "interim": 2, "ok": 1}
+
+
+def worst(statuses):
+    rated = [s for s in statuses if s in ORDER]
+    return max(rated, key=ORDER.get) if rated else "unknown"
+
+
+def key(label, status, note=""):
+    return {"label": label, "status": status, "note": note}
+
+
+def rsa(bits):
+    if bits >= 3072:
+        return key(f"RSA-{bits}", "interim", "Stopgap: breakable by a future quantum computer.")
+    if bits >= 2048:
+        return key(f"RSA-{bits}", "interim", "Minimum acceptable stopgap; prefer 3072 bits or more.")
+    return key(f"RSA-{bits}", "act", "Too short even against today's computers.")
+
+
+def curve(label, bits):
+    if bits >= 384:
+        return key(label, "interim", "Stopgap: breakable by a future quantum computer.")
+    return key(label, "act", "256-bit-class curve: current guidance is to move off these now.")
+
+
+CURVES = {
+    "prime256v1": ("ECDSA P-256", 256), "secp256r1": ("ECDSA P-256", 256),
+    "secp384r1": ("ECDSA P-384", 384), "secp521r1": ("ECDSA P-521", 521),
+    "secp256k1": ("ECDSA secp256k1", 256),
+}
+
+
+# ---------------------------------------------------------------- SSH
+
+SSH_KEY_RE = re.compile(
+    r"(?<![\w@.-])((?:sk-)?(?:ssh|ecdsa)-[\w.@-]+)[ \t]+(AAAA[A-Za-z0-9+/]+={0,2})(?:[ \t]+([^\r\n]*))?"
+)
+
+
+def ssh_algorithm(name):
+    """Rate an SSH key/host-key algorithm by name (RSA size is unknown from the name)."""
+    base = re.sub(r"-cert(-v\d+)?(@openssh\.com)?$", "", name)
+    hw = " (hardware key)" if base.startswith("sk-") else ""
+    if "mldsa" in base or "slh-dsa" in base or "sphincs" in base:
+        if base == "ssh-mldsa44-ed25519@openssh.com":
+            return key("ML-DSA-44 + Ed25519 (experimental)", "act",
+                       "Experimental OpenSSH 10.4/10.5 format, dropped in 10.6. Regenerate the key.")
+        label = {"ssh-mldsa44-ed25519": "ML-DSA-44 + Ed25519",
+                 "ssh-mldsa87-p384": "ML-DSA-87 + P-384"}.get(base, base)
+        return key(label, "ok", "Post-quantum signature.")
+    if "ed25519" in base:
+        return curve("Ed25519" + hw, 256)
+    if "ed448" in base:
+        return curve("Ed448" + hw, 448)
+    if m := re.search(r"nistp(\d+)", base):
+        return curve(f"ECDSA P-{m[1]}{hw}", int(m[1]))
+    if base == "ssh-dss":
+        return key("DSA", "act", "Obsolete and already rejected by modern SSH.")
+    if base == "ssh-rsa" or base.startswith("rsa-"):
+        return key("RSA", "interim", "Stopgap: breakable by a future quantum computer.")
+    return key(name, "unknown", "Unrecognised algorithm.")
+
+
+def _ssh_strings(blob):
+    i = 0
+    while i + 4 <= len(blob):
+        n = int.from_bytes(blob[i:i + 4])
+        if i + 4 + n > len(blob):
+            raise ValueError("truncated key")
+        yield blob[i + 4:i + 4 + n]
+        i += 4 + n
+
+
+def ssh_public_key(text):
+    """Parse one 'type base64 [comment]' line."""
+    m = SSH_KEY_RE.search(text)
+    if not m:
+        raise ValueError("not an SSH public key")
+    b64 = m[2].rstrip("=")
+    blob = base64.b64decode(b64 + "=" * (-len(b64) % 4))
+    strings = _ssh_strings(blob)
+    name = next(strings, b"").decode("ascii", "replace")
+    if name != m[1]:
+        raise ValueError("key type does not match key data")
+    if name == "ssh-rsa":
+        next(strings)  # public exponent
+        out = rsa(int.from_bytes(next(strings, b"")).bit_length())
+    else:
+        out = ssh_algorithm(name)
+    digest = base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+    return out | {"type": name, "fingerprint": "SHA256:" + digest, "comment": (m[3] or "").strip()}
+
+
+# ---------------------------------------------------------------- OpenPGP
+
+PGP_RE = re.compile(r"-----BEGIN PGP PUBLIC KEY BLOCK-----(.*?)-----END PGP PUBLIC KEY BLOCK-----", re.S)
+PGP_OIDS = {
+    "2a8648ce3d030107": ("P-256", 256), "2b81040022": ("P-384", 384), "2b81040023": ("P-521", 521),
+    "2b06010401da470f01": ("Ed25519", 256), "2b060104019755010501": ("X25519", 256),
+    "2b8104000a": ("secp256k1", 256), "2b2403030208010107": ("Brainpool P-256", 256),
+    "2b240303020801010b": ("Brainpool P-384", 384), "2b240303020801010d": ("Brainpool P-512", 512),
+}
+# RFC 9980, plus GnuPG/LibrePGP's own ML-KEM id (8).
+PGP_PQ = {8: "ML-KEM (GnuPG)", 30: "ML-DSA-65 + Ed25519", 31: "ML-DSA-87 + Ed448", 32: "SLH-DSA-128s",
+          33: "SLH-DSA-128f", 34: "SLH-DSA-256s", 35: "ML-KEM-768 + X25519", 36: "ML-KEM-1024 + X448"}
+
+
+def _pgp_packets(data):
+    i = 0
+    while i < len(data):
+        head = data[i]
+        i += 1
+        if not head & 0x80:
+            raise ValueError("bad OpenPGP packet")
+        if head & 0x40:
+            tag, first = head & 0x3F, data[i]
+            i += 1
+            if first < 192:
+                n = first
+            elif first < 224:
+                n = ((first - 192) << 8) + data[i] + 192
+                i += 1
+            elif first == 255:
+                n = int.from_bytes(data[i:i + 4])
+                i += 4
+            else:
+                raise ValueError("partial OpenPGP packets are not supported")
+        else:
+            tag, size = (head >> 2) & 0x0F, 1 << (head & 3)
+            if size == 8:
+                size, n = 0, len(data) - i
+            else:
+                n = int.from_bytes(data[i:i + size])
+            i += size
+        yield tag, data[i:i + n]
+        i += n
+
+
+def _pgp_key(body):
+    version, algo = body[0], body[5]
+    material = body[10:] if version == 6 else body[6:]
+    encrypts = algo in (8, 16, 18, 25, 26, 35, 36)
+    if algo in (1, 2, 3):
+        out = rsa(int.from_bytes(material[:2]))
+    elif algo in PGP_PQ:
+        out = key(PGP_PQ[algo], "ok", "Post-quantum.")
+    elif algo in (16, 17):
+        out = key("ElGamal" if algo == 16 else "DSA", "act", "Obsolete algorithm.")
+    elif algo in (18, 19, 22):
+        name, bits = PGP_OIDS.get(material[1:1 + material[0]].hex(), ("unknown curve", 0))
+        prefix = {18: "ECDH ", 19: "ECDSA ", 22: ""}[algo] if not name.startswith(("Ed", "X")) else ""
+        out = curve(prefix + name, bits) if bits else key(name, "unknown", "Unrecognised curve.")
+    elif algo in (25, 26, 27, 28):
+        name, bits = {25: ("X25519", 256), 26: ("X448", 448), 27: ("Ed25519", 256), 28: ("Ed448", 448)}[algo]
+        out = curve(name, bits)
+    else:
+        out = key(f"OpenPGP algorithm {algo}", "unknown", "Unrecognised algorithm.")
+    key_id = ""
+    if version == 4:
+        key_id = hashlib.sha1(b"\x99" + len(body).to_bytes(2) + body).hexdigest()[-16:].upper()
+    return out | {"encrypts": encrypts, "key_id": key_id}
+
+
+def pgp_keys(data):
+    """Parse armoured text or raw packets into a list of primary keys and subkeys."""
+    if isinstance(data, str):
+        m = PGP_RE.search(data)
+        if not m:
+            raise ValueError("not an OpenPGP public key")
+        # Drop armour headers ("Version: ...") and the trailing "=xxxx" checksum line.
+        lines = [x.strip() for x in m[1].strip("\r\n").splitlines()]
+        data = base64.b64decode("".join(x for x in lines if x and ":" not in x and not x.startswith("=")))
+    try:
+        return [_pgp_key(body) | {"primary": tag == 6} for tag, body in _pgp_packets(data) if tag in (6, 14)]
+    except IndexError:
+        raise ValueError("truncated OpenPGP key") from None
+
+
+# ---------------------------------------------------------------- X.509 / SPKI (via openssl)
+
+def _openssl(args, data):
+    p = subprocess.run(["openssl", *args], input=data, capture_output=True, timeout=10)
+    if p.returncode:
+        raise ValueError("openssl could not parse this")
+    return p.stdout.decode("utf-8", "replace")
+
+
+def _rate_openssl(text):
+    bits = int(m[1]) if (m := re.search(r"Public-Key: \((\d+) bit", text)) else 0
+    if m := re.search(r"^\s*ASN1 OID: (\S+)", text, re.M):
+        return curve(*CURVES.get(m[1], (m[1], bits)))
+    name = re.search(r"^\s*Public Key Algorithm: (.+)$", text, re.M) or re.search(r"^\s*(\S+) Public-Key:", text, re.M)
+    name = name[1].strip() if name else ""
+    if re.search(r"ml-?dsa|slh-?dsa|ml-?kem", name, re.I):
+        return key(name.upper().removeprefix("ID-"), "ok", "Post-quantum.")
+    if re.search(r"ed25519|ed448", name, re.I):
+        return curve(name.capitalize(), 448 if "448" in name else 256)
+    if "rsa" in name.lower() or "Modulus:" in text:
+        return rsa(bits)
+    return key(name or "Unknown key", "unknown", "Unrecognised algorithm.")
+
+
+def spki(der):
+    return _rate_openssl(_openssl(["pkey", "-pubin", "-inform", "DER", "-noout", "-text_pub"], der))
+
+
+def certificate(der):
+    text = _openssl(["x509", "-inform", "DER", "-noout", "-text", "-nameopt", "RFC2253,utf8,-esc_msb"], der)
+
+    def field(name):
+        m = re.search(rf"^\s*{name}\s*: ?(.*)$", text, re.M)
+        return m[1].strip() if m else ""
+
+    def short(dn):
+        m = re.search(r"(?:^|,)CN=((?:\\.|[^,\\])+)", dn) or re.search(r"(?:^|,)O=((?:\\.|[^,\\])+)", dn)
+        return re.sub(r"\\(.)", r"\1", m[1]) if m else dn or "(no subject)"
+
+    subject, issuer = field("Subject"), field("Issuer")
+    return _rate_openssl(text) | {
+        "subject": short(subject), "issuer": short(issuer), "self_signed": subject == issuer,
+        "ca": "CA:TRUE" in text, "expires": field("Not After"),
+    }
+
+
+# ---------------------------------------------------------------- pasted text
+
+def scan_text(text, limit=200):
+    """Find every public key in free text: authorized_keys, known_hosts, PEM, PGP."""
+    if re.search(r"BEGIN [A-Z ]*PRIVATE KEY", text):
+        raise PermissionError("That contains a private key. Only paste public keys, and treat that "
+                              "private key as exposed if it has left your machine.")
+    found = []
+
+    def add(name, parse, *args):
+        try:
+            k = parse(*args)
+        except (ValueError, binascii.Error, StopIteration) as e:
+            k = key("Unreadable", "unknown", str(e) or "Could not parse this key.")
+        found.append(k | {"name": name(k) if callable(name) else name})
+
+    for m in list(re.finditer(r"-----BEGIN (CERTIFICATE|PUBLIC KEY)-----(.*?)-----END \1-----", text, re.S))[:limit]:
+        def parse(body=m[2], fn=certificate if m[1] == "CERTIFICATE" else spki):
+            return fn(base64.b64decode(re.sub(r"\s+", "", body)))
+        add(lambda k: k.get("subject") or "PEM public key", parse)
+    for m in list(PGP_RE.finditer(text))[:limit]:
+        try:
+            for k in pgp_keys(m[0]):
+                found.append(k | {"name": f"PGP {'primary key' if k['primary'] else 'subkey'} {k['key_id']}".strip()})
+        except (ValueError, binascii.Error) as e:
+            found.append(key("Unreadable", "unknown", str(e)) | {"name": "PGP key"})
+    for m in list(SSH_KEY_RE.finditer(text))[:limit]:
+        add(lambda k: k.get("comment") or k.get("fingerprint", "SSH key")[:23] + "…", ssh_public_key, m[0])
+    return found[:limit]
