@@ -1,0 +1,4 @@
+# Direct dependencies. requirements.txt is generated from this; see "Development" in the README.
+aiohttp==3.14.5
+dnspython==2.9.2
+weasyprint==70.0

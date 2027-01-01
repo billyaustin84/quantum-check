@@ -48,7 +48,7 @@ CURVES = {
 # ---------------------------------------------------------------- SSH
 
 SSH_KEY_RE = re.compile(
-    r"(?<![\w@.-])((?:sk-)?(?:ssh|ecdsa)-[\w.@-]+)[ \t]+(AAAA[A-Za-z0-9+/]+={0,2})(?:[ \t]+([^\r\n]*))?"
+    r"(?<![\w@.-])((?:sk-)?(?:ssh|ecdsa)-[\w.@-]{1,64})[ \t]{1,8}(AAAA[A-Za-z0-9+/]+={0,2})(?:[ \t]+([^\r\n]*))?"
 )
 
 
@@ -108,7 +108,7 @@ def ssh_public_key(text):
 
 # ---------------------------------------------------------------- OpenPGP
 
-PGP_RE = re.compile(r"-----BEGIN PGP PUBLIC KEY BLOCK-----(.*?)-----END PGP PUBLIC KEY BLOCK-----", re.S)
+PGP_RE = re.compile(r"-----BEGIN PGP PUBLIC KEY BLOCK-----((?:(?!-----).)*)-----END PGP PUBLIC KEY BLOCK-----", re.S)
 PGP_OIDS = {
     "2a8648ce3d030107": ("P-256", 256), "2b81040022": ("P-384", 384), "2b81040023": ("P-521", 521),
     "2b06010401da470f01": ("Ed25519", 256), "2b060104019755010501": ("X25519", 256),
@@ -241,7 +241,7 @@ def certificate(der):
 
 def scan_text(text, limit=200):
     """Find every public key in free text: authorized_keys, known_hosts, PEM, PGP."""
-    if re.search(r"BEGIN [A-Z ]*PRIVATE KEY", text):
+    if re.search(r"BEGIN (?:[A-Z]{1,16} ){0,4}PRIVATE KEY|PuTTY-User-Key-File", text):
         raise PermissionError("That contains a private key. Only paste public keys, and treat that "
                               "private key as exposed if it has left your machine.")
     found = []
@@ -253,7 +253,7 @@ def scan_text(text, limit=200):
             k = key("Unreadable", "unknown", str(e) or "Could not parse this key.")
         found.append(k | {"name": name(k) if callable(name) else name})
 
-    for m in list(re.finditer(r"-----BEGIN (CERTIFICATE|PUBLIC KEY)-----(.*?)-----END \1-----", text, re.S))[:limit]:
+    for m in list(re.finditer(r"-----BEGIN (CERTIFICATE|PUBLIC KEY)-----([^-]*)-----END \1-----", text, re.S))[:limit]:
         def parse(body=m[2], fn=certificate if m[1] == "CERTIFICATE" else spki):
             return fn(base64.b64decode(re.sub(r"\s+", "", body)))
         add(lambda k: k.get("subject") or "PEM public key", parse)
