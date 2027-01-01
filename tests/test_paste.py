@@ -164,6 +164,18 @@ class Names(unittest.TestCase):
 
 
 class Web(unittest.IsolatedAsyncioTestCase):
+    async def test_size_limit(self):
+        async with TestClient(TestServer(main.create_app(Store(":memory:")))) as client:
+            for bits in (2048, 4096):
+                key = rsa_line(bits).removesuffix(" me@host")
+                text = "\n".join(f"server{i}.example {key}" for i in range(keys.MAX_KEYS))
+                r = await client.post("/api/check", json={"kind": "paste", "targets": text})
+                [finding] = (await r.json(content_type=None))["report"]["results"][0]["findings"]
+                self.assertEqual((r.status, finding["status"], len(finding["items"])), (200, "interim", keys.MAX_KEYS))
+            r = await client.post("/api/check", json={"kind": "paste", "targets": "x" * (main.MAX_MB * 1024 * 1024)})
+            self.assertEqual((r.status, r.content_type), (413, "application/json"))
+            self.assertIn("The limit is 2 MB", (await r.json())["error"])
+
     async def test_errors_are_still_400(self):
         async with TestClient(TestServer(main.create_app(Store(":memory:")))) as client:
             for text, error in ((block("PRIVATE KEY"), "private key"), ("hello", "No public keys found")):

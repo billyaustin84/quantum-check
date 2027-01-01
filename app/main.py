@@ -21,6 +21,7 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache",
 }
 MAX_TARGETS = 50
+MAX_MB = 2  # 2,000 known_hosts lines need about 0.8 MB with RSA-2048 keys, or 1.5 MB with RSA-4096
 AT_ONCE = 3
 STORE = web.AppKey("store", Store)
 
@@ -35,6 +36,9 @@ async def guard(request, handler):
         return web.json_response({"error": "Send JSON."}, status=415)
     try:
         return await handler(request)
+    except web.HTTPRequestEntityTooLarge:
+        return web.json_response({"error": f"That's too much text to check at once. The limit is {MAX_MB} MB, so split it "
+                                           "into smaller parts."}, status=413)
     except (checks.BadTarget, PermissionError) as e:
         return web.json_response({"error": str(e)}, status=400)
 
@@ -222,7 +226,7 @@ async def index(_):
 
 
 def create_app(store=None):
-    app = web.Application(middlewares=[guard], client_max_size=512 * 1024)
+    app = web.Application(middlewares=[guard], client_max_size=MAX_MB * 1024 * 1024)
     app[STORE] = store or Store()
     app[STORE].update_ratings(lambda results: summarise(results)["overall"])
     app.on_response_prepare.append(add_headers)
