@@ -309,7 +309,7 @@ async def check_dkim(domain):
                 if not (m := re.search(r"(?:^|;)p=([A-Za-z0-9+/=]+)", txt)):
                     continue
                 raw = base64.b64decode(m[1])
-                k = keys.curve("Ed25519", 256) if "k=ed25519" in txt else await asyncio.to_thread(keys.spki, raw)
+                k = keys.curve("Ed25519") if "k=ed25519" in txt else await asyncio.to_thread(keys.spki, raw)
                 return item(f"Selector {sel}", k["label"], k["status"], k["note"])
         except (dns.exception.DNSException, ValueError):
             pass
@@ -403,7 +403,7 @@ def rate_dnskey(k):
         explen = int.from_bytes(k.key[1:3]) if k.key[0] == 0 else k.key[0]
         return keys.rsa(int.from_bytes(n[explen:]).bit_length())
     if alg in DNSSEC:
-        return keys.curve(DNSSEC[alg], {13: 256, 14: 384, 15: 256, 16: 448}[alg])
+        return keys.curve(DNSSEC[alg], "P-384" if alg == 14 else "")
     return keys.key(f"DNSSEC algorithm {alg}", "unknown")
 
 

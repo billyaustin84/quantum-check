@@ -3,7 +3,7 @@
 Ratings (see README for the sources behind them):
   ok       post-quantum
   interim  classical, but an accepted stopgap (RSA >= 2048, P-384, P-521)
-  act      replace now (256-bit curves, short RSA, DSA)
+  act      replace now (every other elliptic curve, short RSA, DSA)
   info / unknown  not rated
 """
 import base64
@@ -32,16 +32,17 @@ def rsa(bits):
     return key(f"RSA-{bits}", "act", "Too short even against today's computers.")
 
 
-def curve(label, bits):
-    if bits >= 384:
+def curve(label, name=""):
+    """`name` is the bare curve name. Only these two NIST curves are accepted stopgaps, whatever a curve's size."""
+    if name in ("P-384", "P-521"):
         return key(label, "interim", "Stopgap: breakable by a future quantum computer.")
-    return key(label, "act", "256-bit-class curve: current guidance is to move off these now.")
+    return key(label, "act", "Not P-384 or P-521: current guidance is to move off other elliptic curves now.")
 
 
 CURVES = {
-    "prime256v1": ("ECDSA P-256", 256), "secp256r1": ("ECDSA P-256", 256),
-    "secp384r1": ("ECDSA P-384", 384), "secp521r1": ("ECDSA P-521", 521),
-    "secp256k1": ("ECDSA secp256k1", 256),
+    "prime256v1": ("ECDSA P-256", "P-256"), "secp256r1": ("ECDSA P-256", "P-256"),
+    "secp384r1": ("ECDSA P-384", "P-384"), "secp521r1": ("ECDSA P-521", "P-521"),
+    "secp256k1": ("ECDSA secp256k1", "secp256k1"),
 }
 
 
@@ -64,11 +65,11 @@ def ssh_algorithm(name):
                  "ssh-mldsa87-p384": "ML-DSA-87 + P-384"}.get(base, base)
         return key(label, "ok", "Post-quantum signature.")
     if "ed25519" in base:
-        return curve("Ed25519" + hw, 256)
+        return curve("Ed25519" + hw)
     if "ed448" in base:
-        return curve("Ed448" + hw, 448)
+        return curve("Ed448" + hw)
     if m := re.search(r"nistp(\d+)", base):
-        return curve(f"ECDSA P-{m[1]}{hw}", int(m[1]))
+        return curve(f"ECDSA P-{m[1]}{hw}", f"P-{m[1]}")
     if base == "ssh-dss":
         return key("DSA", "act", "Obsolete and already rejected by modern SSH.")
     if base == "ssh-rsa" or base.startswith("rsa-"):
@@ -111,10 +112,10 @@ def ssh_public_key(text):
 # The body may contain single dashes (armour headers such as "Comment: a-b") but never five in a row.
 PGP_RE = re.compile(r"-----BEGIN PGP PUBLIC KEY BLOCK-----([^-]*(?:-{1,4}[^-]+)*)-----END PGP PUBLIC KEY BLOCK-----", re.S)
 PGP_OIDS = {
-    "2a8648ce3d030107": ("P-256", 256), "2b81040022": ("P-384", 384), "2b81040023": ("P-521", 521),
-    "2b06010401da470f01": ("Ed25519", 256), "2b060104019755010501": ("X25519", 256),
-    "2b8104000a": ("secp256k1", 256), "2b2403030208010107": ("Brainpool P-256", 256),
-    "2b240303020801010b": ("Brainpool P-384", 384), "2b240303020801010d": ("Brainpool P-512", 512),
+    "2a8648ce3d030107": "P-256", "2b81040022": "P-384", "2b81040023": "P-521",
+    "2b06010401da470f01": "Ed25519", "2b060104019755010501": "X25519", "2b6571": "Ed448", "2b656f": "X448",
+    "2b8104000a": "secp256k1", "2b2403030208010107": "Brainpool P-256",
+    "2b240303020801010b": "Brainpool P-384", "2b240303020801010d": "Brainpool P-512",
 }
 # RFC 9980, plus GnuPG/LibrePGP's own ML-KEM id (8).
 PGP_PQ = {8: "ML-KEM (GnuPG)", 30: "ML-DSA-65 + Ed25519", 31: "ML-DSA-87 + Ed448", 32: "SLH-DSA-128s",
@@ -154,7 +155,7 @@ def _pgp_packets(data):
 
 def _pgp_key(body):
     version, algo = body[0], body[5]
-    material = body[10:] if version == 6 else body[6:]
+    material = body[10:] if version in (5, 6) else body[6:]  # 5 is GnuPG's own format
     encrypts = algo in (8, 16, 18, 25, 26, 35, 36)
     if algo in (1, 2, 3):
         out = rsa(int.from_bytes(material[:2]))
@@ -163,12 +164,11 @@ def _pgp_key(body):
     elif algo in (16, 17):
         out = key("ElGamal" if algo == 16 else "DSA", "act", "Obsolete algorithm.")
     elif algo in (18, 19, 22):
-        name, bits = PGP_OIDS.get(material[1:1 + material[0]].hex(), ("unknown curve", 0))
-        prefix = {18: "ECDH ", 19: "ECDSA ", 22: ""}[algo] if not name.startswith(("Ed", "X")) else ""
-        out = curve(prefix + name, bits) if bits else key(name, "unknown", "Unrecognised curve.")
+        name = PGP_OIDS.get(material[1:1 + material[0]].hex())
+        prefix = {18: "ECDH ", 19: "ECDSA ", 22: ""}[algo] if name and not name.startswith(("Ed", "X")) else ""
+        out = curve(prefix + name, name) if name else key("unknown curve", "unknown", "Unrecognised curve.")
     elif algo in (25, 26, 27, 28):
-        name, bits = {25: ("X25519", 256), 26: ("X448", 448), 27: ("Ed25519", 256), 28: ("Ed448", 448)}[algo]
-        out = curve(name, bits)
+        out = curve({25: "X25519", 26: "X448", 27: "Ed25519", 28: "Ed448"}[algo])
     else:
         out = key(f"OpenPGP algorithm {algo}", "unknown", "Unrecognised algorithm.")
     key_id = ""
@@ -204,13 +204,13 @@ def _openssl(args, data):
 def _rate_openssl(text):
     bits = int(m[1]) if (m := re.search(r"Public-Key: \((\d+) bit", text)) else 0
     if m := re.search(r"^\s*ASN1 OID: (\S+)", text, re.M):
-        return curve(*CURVES.get(m[1], (m[1], bits)))
+        return curve(*CURVES.get(m[1], (m[1], m[1])))
     name = re.search(r"^\s*Public Key Algorithm: (.+)$", text, re.M) or re.search(r"^\s*(\S+) Public-Key:", text, re.M)
     name = name[1].strip() if name else ""
     if re.search(r"ml-?dsa|slh-?dsa|ml-?kem", name, re.I):
         return key(name.upper().removeprefix("ID-"), "ok", "Post-quantum.")
-    if re.search(r"ed25519|ed448", name, re.I):
-        return curve(name.capitalize(), 448 if "448" in name else 256)
+    if re.fullmatch(r"(ed|x)(25519|448)", name, re.I):
+        return curve(name.capitalize())
     if "rsa" in name.lower() or "Modulus:" in text:
         return rsa(bits)
     return key(name or "Unknown key", "unknown", "Unrecognised algorithm.")

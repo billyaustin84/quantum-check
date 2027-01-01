@@ -57,7 +57,7 @@ Each report answers two questions:
 |---|---|
 | **Ready** | Post-quantum: ML-KEM key exchange, or ML-DSA / SLH-DSA signatures |
 | **Stopgap** | RSA-2048 or longer, P-384 or P-521. Acceptable for now |
-| **Act now** | No post-quantum key exchange, a 256-bit curve (P-256, X25519, Ed25519), RSA under 2048 bits, or DSA |
+| **Act now** | No post-quantum key exchange, any elliptic curve other than P-384 or P-521 (such as P-256, X25519, Ed25519 or Ed448), RSA under 2048 bits, or DSA |
 | **Not rated** | Nothing to assess, for example when DNSSEC isn't enabled |
 | **Not tested** | The check couldn't be completed, so the report may be incomplete |
 
