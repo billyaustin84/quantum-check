@@ -179,7 +179,10 @@ async def check(request):
 
 
 async def history(request):
-    return web.json_response(request.app[STORE].list())
+    before = request.query.get("before")
+    if before is not None and not re.fullmatch(r"[0-9]{1,12}", before):
+        raise checks.BadTarget("Malformed request.")
+    return web.json_response(request.app[STORE].list(before and int(before)))
 
 
 def saved(request):

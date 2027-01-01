@@ -105,24 +105,42 @@ async function check(kind, targets, progress) {
   }
 }
 
-async function showHistory() {
-  const rows = await (await api("history")).json();
-  $("#history-empty").hidden = rows.length > 0;
-  $("#history tbody").replaceChildren(...rows.map((h) => {
+const PAGE = 200; // reports the server lists at a time
+let oldest; // the last ID listed, which still marks the place if that report is deleted
+
+async function showHistory(before) {
+  const rows = await (await api(before ? `history?before=${before}` : "history")).json();
+  const body = $("#history tbody");
+  if (!before) body.replaceChildren();
+  $("#history-empty").hidden = Boolean(before) || rows.length > 0;
+  $("#history-older").hidden = rows.length < PAGE;
+  if (rows.length) oldest = rows.at(-1).id;
+  body.append(...rows.map((h) => {
     const open = button(h.title, () => attempt(async () => render(await (await api(`history/${h.id}`)).json())));
     const remove = button("Delete", () => {
       if (!confirm(`Delete the report for ${h.title}?`)) return;
       attempt(async () => {
         await api(`history/${h.id}`, { method: "DELETE" });
         $("#report").hidden = true;
-        await showHistory();
+        row.remove();
+        if (!body.rows.length) await showHistory();
       });
     });
     remove.setAttribute("aria-label", `Delete the report for ${h.title}`);
-    return el("tr", "", el("td", "", open, el("small", "", `${KIND[h.kind]} · ${new Date(h.created_at).toLocaleString()}`)),
+    const row = el("tr", "", el("td", "", open, el("small", "", `${KIND[h.kind]} · ${new Date(h.created_at).toLocaleString()}`)),
       el("td", "", badge(h.overall)), el("td", "actions", pdfLink(h.id), remove));
+    return row;
   }));
 }
+
+$("#history-older").addEventListener("click", (e) => attempt(async () => {
+  e.target.disabled = true;
+  try {
+    await showHistory(oldest);
+  } finally {
+    e.target.disabled = false;
+  }
+}));
 
 async function checkBrowser() {
   let text;

@@ -29,9 +29,11 @@ class Store:
                 (report["created_at"], report["kind"], report["title"], report["overall"],
                  len(report["results"]), json.dumps(report["results"]))).lastrowid
 
-    def list(self, limit=200):
+    def list(self, before=None, limit=200):
+        """The newest reports, or the newest of those with an ID below `before`."""
         return [dict(r) for r in self.db.execute(
-            "SELECT id, created_at, kind, title, overall, targets FROM reports ORDER BY id DESC LIMIT ?", (limit,))]
+            "SELECT id, created_at, kind, title, overall, targets FROM reports "
+            "WHERE ? IS NULL OR id < ? ORDER BY id DESC LIMIT ?", (before, before, limit))]
 
     def get(self, report_id):
         row = self.db.execute("SELECT id, created_at, kind, title, overall, results FROM reports WHERE id = ?", (report_id,)).fetchone()
