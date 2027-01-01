@@ -13,6 +13,15 @@ class Store:
             self.db.execute("CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                             "created_at TEXT, kind TEXT, title TEXT, overall TEXT, targets INTEGER, results TEXT)")
 
+    def update_ratings(self, rate):
+        """Once per database: reports saved before rules version 1 could be "ok" with parts that weren't checked."""
+        if self.db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+            return
+        with self.db:
+            for row in self.db.execute("SELECT id, results FROM reports WHERE overall = 'ok'").fetchall():
+                self.db.execute("UPDATE reports SET overall = ? WHERE id = ?", (rate(json.loads(row["results"])), row["id"]))
+            self.db.execute("PRAGMA user_version = 1")
+
     def add(self, report):
         with self.db:
             return self.db.execute(

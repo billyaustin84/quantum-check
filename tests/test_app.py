@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from unittest import mock
 
@@ -51,6 +52,13 @@ class App(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.delete(url)).status, 200)
         self.assertEqual((await self.client.get(url)).status, 404)
 
+    async def test_failed_target_is_not_ready(self):
+        report = (await self.check("good.example, bad"))[-1]["report"]
+        self.assertEqual((report["overall"], report["headline"]),
+                         ("unknown", "No problems found, but not everything was checked"))
+        self.assertIn("1 of 2 targets couldn't be checked", report["subline"])
+        self.assertEqual((await (await self.client.get("/api/history")).json())[0]["overall"], "unknown")
+
     async def test_failures_are_not_saved(self):
         self.assertEqual(await self.check("bad"), [{"done": 1, "total": 1}, {"error": "No such thing."}])
         for text in (" , ", ",".join(f"d{i}.com" for i in range(51))):
@@ -63,6 +71,62 @@ class App(unittest.IsolatedAsyncioTestCase):
         r = await self.client.post("/api/check", data="{}")
         self.assertEqual(r.status, 415)
         self.assertIn("Content-Security-Policy", r.headers)
+
+
+def findings(*statuses):
+    return [checks.finding("Area", "identity", s, "Title", "Detail") for s in statuses]
+
+
+class Overall(unittest.TestCase):
+    TABLE = ((("act", "interim", "ok", "unknown"), "act", "1 thing to act on now"),
+             (("interim", "ok", "unknown"), "interim", "Fine for now, not finished"),
+             (("ok", "unknown"), "unknown", "No problems found, but not everything was checked"),
+             (("ok", "ok", "info"), "ok", "Ready for post-quantum"),
+             (("unknown", "info"), "unknown", "Nothing to rate"), (("info",), "unknown", "Nothing to rate"))
+
+    def test_one_target(self):
+        for statuses, overall, headline in self.TABLE:
+            r = main.result("x", findings(*statuses))
+            self.assertEqual((r["overall"], r["headline"]), (overall, headline))
+            self.assertEqual("couldn't be completed" in r["subline"], "unknown" in statuses)
+
+    def test_list(self):
+        for statuses, overall, headline in self.TABLE:
+            r = main.summarise([main.result("x", findings(s)) for s in statuses])
+            self.assertEqual(r["overall"], overall)
+            self.assertTrue(r["headline"].startswith(headline), r)
+
+    def test_failed_targets_count_as_unknown(self):
+        failed = {"target": "y", "error": "No."}
+        for status, overall in (("act", "act"), ("interim", "interim"), ("ok", "unknown"), ("info", "unknown")):
+            r = main.summarise([main.result("x", findings(status)), failed, failed])
+            self.assertEqual(r["overall"], overall)
+            self.assertIn("2 of 3 targets couldn't be checked", r["subline"])
+
+
+class OldReports(unittest.TestCase):
+    def test_overall_is_corrected(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = f"{d}/history.db"
+            store = Store(path)
+
+            def target(*statuses):  # as saved by earlier versions
+                return {"target": "x", "overall": "ok", "headline": "Ready for post-quantum", "subline": "",
+                        "findings": findings(*statuses)}
+            for results in ([target("ok")], [target("ok", "unknown")], [target("ok"), {"target": "y", "error": "No."}]):
+                store.add({"created_at": main.now(), "kind": "domain", "title": "t", "overall": "ok", "results": results})
+            store.db.close()
+
+            store = Store(path)
+            main.create_app(store)
+            self.assertEqual([r["overall"] for r in store.list()], ["unknown", "unknown", "ok"])
+            for row in store.list():
+                report = main.with_verdict(store.get(row["id"]))
+                self.assertEqual(report["overall"], row["overall"])
+                self.assertEqual("Ready" in report["headline"], row["overall"] == "ok")
+                self.assertIn(report["headline"], main.pdf.to_html(report))
+            self.assertEqual(main.with_verdict(store.get(2))["results"][0]["overall"], "unknown")
+            store.db.close()
 
 
 if __name__ == "__main__":

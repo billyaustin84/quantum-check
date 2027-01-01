@@ -268,7 +268,7 @@ async def tls_certificate(area, host, ip, port):
         role = "Server certificate" if i == 0 else "Root" if c["self_signed"] else "Intermediate"
         ca_256 |= i > 0 and c["label"] == "ECDSA P-256"
         items.append(item(f"{role}: {c['subject']}", c["label"], c["status"], f"Expires {c['expires']}"))
-    leaf, status = certs[0], keys.worst(c["status"] for c in certs)
+    leaf, status = certs[0], keys.worst_or_unknown(c["status"] for c in certs)
     detail, fix = [], []
     if error:
         status = "act"
@@ -284,6 +284,9 @@ async def tls_certificate(area, host, ip, port):
     if leaf["status"] == "act":
         detail.append(f"The server's own key is {leaf['label']}, which current guidance says to move away from.")
         fix.append("Reissue with a P-384 or RSA-3072 key.")
+    if unrated := sum(c["status"] == "unknown" for c in certs):
+        detail.append(f"{keys.unrated(unrated, len(certs), 'certificate')}, because the key's algorithm isn't "
+                      "recognised.")
     if status == "ok":
         detail.append("The whole chain uses post-quantum signatures.")
     elif status == "interim":
@@ -291,7 +294,7 @@ async def tls_certificate(area, host, ip, port):
                       "until post-quantum (Merkle Tree) certificates become available, expected in early 2027.")
         fix.append("Keep your ACME client and TLS stack up to date so you can switch when they arrive.")
     title = {"ok": "Certificate chain is post-quantum", "interim": "Certificate chain is an acceptable stopgap",
-             "act": "Certificate chain needs replacing"}.get(status, "Certificate algorithm not recognised")
+             "act": "Certificate chain needs replacing"}.get(status, "Certificate chain could not be fully rated")
     if error and not ca_256 and leaf["status"] != "act":
         title = "Certificate isn't trusted"
     return finding(area, "identity", status, title, " ".join(detail), " ".join(fix), items)
@@ -388,11 +391,15 @@ async def check_dkim(domain):
     items = [i for i in await asyncio.gather(*map(one, DKIM_SELECTORS)) if i]
     if not items:
         return []
-    status = keys.worst(i["status"] for i in items)
+    status = keys.worst_or_unknown(i["status"] for i in items)
+    unrated = sum(i["status"] == "unknown" for i in items)
+    missed = keys.unrated(unrated, len(items), "DKIM key")
     return [finding("Outgoing mail (DKIM)", "identity", status,
-                    "DKIM keys need replacing" if status == "act" else "DKIM keys are an acceptable stopgap",
+                    {"act": "DKIM keys need replacing", "interim": "DKIM keys are an acceptable stopgap",
+                     "ok": "DKIM keys are post-quantum"}.get(status, missed),
                     "Breaking a DKIM key lets someone forge mail from this domain. There is no post-quantum DKIM "
-                    "standard yet. Only common selector names were checked, so there may be other keys.",
+                    "standard yet. Only common selector names were checked, so there may be other keys."
+                    + (f" {missed}." if unrated else ""),
                     "Rotate to RSA-2048 or longer and delete old selectors." if status == "act" else "", items)]
 
 
@@ -498,7 +505,7 @@ async def check_dnssec(domain):
 
     zone_name, parent_name = zone.to_text(True), parent.to_text(True)
     own, up = rows(zone_name, records), rows(f".{parent_name}", above)
-    status, parent_bad = keys.worst(i["status"] for i in own), any(i["status"] == "act" for i in up)
+    status, parent_bad = keys.worst_or_unknown(i["status"] for i in own), any(i["status"] == "act" for i in up)
     detail = ("DNSSEC signatures could eventually be forged, but nothing secret is exposed. "
               "No post-quantum DNSSEC algorithm is standardised yet.")
     fix = ""
@@ -509,8 +516,15 @@ async def check_dnssec(domain):
             detail += (f" The parent zone .{parent_name} also uses keys of this kind, so changing yours "
                        "alone gains little.")
             fix = "Low priority: watch for your registry and DNS provider to change algorithms."
+    unrated = sum(i["status"] == "unknown" for i in own)
+    missed = keys.unrated(unrated, len(own), "DNSSEC key")
+    if unrated:
+        detail += f" {missed}."
+        if status != "act":  # also when a weak parent zone lowered it to "interim" above
+            status = "unknown"
     return [finding("DNS", "identity", status,
-                    "DNSSEC keys need replacing" if status == "act" else "DNSSEC is signed with classical keys",
+                    {"act": "DNSSEC keys need replacing", "unknown": missed}.get(
+                        status, "DNSSEC is signed with classical keys"),
                     detail, fix, own + up)]
 
 

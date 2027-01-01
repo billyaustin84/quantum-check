@@ -29,15 +29,17 @@ def ssh_finding(area, entries, provider, purpose):
             items.append(item(f"Key {n}", "unreadable", "unknown", note))
     if not items:
         return finding(area, "identity", "info", f"No public SSH {purpose} keys", "Nothing to assess here.")
-    bad = sum(i["status"] == "act" for i in items)
-    status = keys.worst(i["status"] for i in items)
+    bad, unrated = (sum(i["status"] == s for i in items) for s in ("act", "unknown"))
+    status = keys.worst_or_unknown(i["status"] for i in items)
+    missed = keys.unrated(unrated, len(items), f"SSH {purpose} key")
     title = {"ok": f"All SSH {purpose} keys are post-quantum",
              "interim": f"SSH {purpose} keys are an acceptable stopgap",
              "act": f"{bad} of {len(items)} SSH {purpose} key{'s' if len(items) > 1 else ''} should be replaced",
-             }.get(status, f"SSH {purpose} keys not recognised")
+             }.get(status, missed)
     risk = "sign in to Git as this user" if purpose == "login" else "forge this user's signed commits"
     return finding(area, "identity", status, title,
-                   f"These public keys are visible to anyone. Someone able to break one could {risk}.",
+                   f"These public keys are visible to anyone. Someone able to break one could {risk}."
+                   + (f" {missed}, so check by hand." if unrated else ""),
                    ADVICE[provider] if status == "act" else "", items)
 
 
@@ -55,7 +57,7 @@ def gpg_finding(groups):
                               "info" if inactive else k["status"], k["note"]))
     if not items:
         return finding("GPG keys", "identity", "info", "No GPG keys", "Nothing to assess here.")
-    status = keys.worst(i["status"] for i in items)
+    status = keys.worst_or_unknown(i["status"] for i in items)
     if status == "unknown" and all(i["status"] == "info" for i in items):
         return finding("GPG keys", "identity", "info", "Only inactive GPG keys",
                        "Expired or revoked keys aren't rated.", items=items)
@@ -64,11 +66,16 @@ def gpg_finding(groups):
     if enc:
         detail += (" Some can also receive encrypted messages, and anything already sent to them could be "
                    "decrypted later. Rotating doesn't protect old messages.")
+    active = [i for i in items if i["status"] != "info"]
+    unrated = sum(i["status"] == "unknown" for i in active)
+    missed = keys.unrated(unrated, len(active), "GPG key")
+    if unrated:
+        detail += f" {missed}, so check by hand."
     fix = {"act": "Create a new RSA-4096 or P-384 key, or a post-quantum one (RFC 9980) if your tools and the people "
                   "you work with support it. Keep the old key so you can still read old messages."}.get(status, "")
     return finding("GPG keys", "secrecy" if enc else "identity", status,
                    {"ok": "GPG keys are post-quantum", "interim": "GPG keys are an acceptable stopgap",
-                    "act": "GPG keys should be replaced"}.get(status, "GPG keys not recognised"), detail, fix, items)
+                    "act": "GPG keys should be replaced"}.get(status, missed), detail, fix, items)
 
 
 async def github(session, user):
@@ -144,12 +151,14 @@ def scan_paste(text):
     found = keys.scan_text(text)
     if not found:
         raise BadTarget("No public keys found. Paste SSH public keys, PEM certificates or PGP public keys.")
-    status = keys.worst(k["status"] for k in found)
-    bad = sum(k["status"] == "act" for k in found)
+    status = keys.worst_or_unknown(k["status"] for k in found)
+    bad, unrated = (sum(k["status"] == s for k in found) for s in ("act", "unknown"))
+    missed = keys.unrated(unrated, len(found))
     title = {"ok": "All keys are post-quantum", "interim": "These keys are an acceptable stopgap",
              "act": f"{bad} of {len(found)} key{'s' if len(found) > 1 else ''} should be replaced"}.get(
-        status, "Keys not recognised")
+        status, missed)
     fix = ("SSH: ssh-keygen -t mldsa44-ed25519 if both ends run OpenSSH 10.6+, otherwise ssh-keygen -t ecdsa -b 384. "
            "Certificates: reissue with P-384 or RSA-3072.") if status == "act" else ""
     return [finding("Pasted keys", "identity", status, title, "Someone able to break one of these keys could "
-                    "impersonate its owner.", fix, [item(k["name"], k["label"], k["status"], k["note"]) for k in found])]
+                    "impersonate its owner." + (f" {missed}, so check by hand." if unrated else ""),
+                    fix, [item(k["name"], k["label"], k["status"], k["note"]) for k in found])]
