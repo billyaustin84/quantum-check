@@ -353,6 +353,32 @@ def _known_host(text, start):
     return "", m[1]
 
 
+# Key types, including ones we can't rate, to recognise a line whose key is missing or can't be read.
+SSH_TYPE_RE = re.compile(
+    r"(?:x509v3-|webauthn-)?(?:sk-)?(?:(?:ssh|sign)-(?:rsa|dss|ed25519|ed448|xmss|mldsa\d\d[a-z0-9-]{0,20}"
+    r"|slh-?dsa[a-z0-9-]{0,30})|ecdsa-sha2-[a-z0-9.]{1,40}|rsa2048-sha256)(?:-cert)?(?:-v\d\d)?(?:@openssh\.com)?")
+SSH_BLOB_RE = re.compile(r"AAAA[A-Za-z0-9+/]{16,}={0,2}")
+
+
+def _ssh_type_without_key(line):
+    """The key type on a line that SSH_KEY_RE can't read, or None if it isn't a key line.
+
+    Returns only the type: the rest may be authorized_keys options, which must not be shown or saved.
+    """
+    if line.lstrip().startswith("#"):
+        return None
+    parts = line.replace('\\"', "").split('"')
+    closed = len(parts) % 2
+    # Quoted option values may mention a key type, so skip them, unless a quote is never closed.
+    words = '""'.join(parts[::2] if closed else [*parts[::2], parts[-1]]).split()
+    # The type comes first, or after the hosts or options, which may follow a known_hosts marker.
+    places = len(words) if not closed else 3 if line.lstrip().startswith("@") else 2
+    for word in words[:places]:
+        if len(word) <= 100 and SSH_TYPE_RE.fullmatch(word):
+            return word
+    return "SSH key" if any(SSH_BLOB_RE.fullmatch(w) for w in words[1:]) else None
+
+
 def scan_text(text):
     """Find every public key in free text: authorized_keys, known_hosts, PEM, PGP.
 
@@ -387,9 +413,14 @@ def scan_text(text):
         except (ValueError, binascii.Error) as e:
             rest.append(key("Unreadable", "unknown", str(e)) | {"name": "PGP key"})
     # Any other block, or one of the above that is cut short.
-    for m in BEGIN_RE.finditer(PGP_RE.sub("\n", PEM_RE.sub("\n", text))):
+    unread = PGP_RE.sub("\n", PEM_RE.sub("\n", text))
+    for m in BEGIN_RE.finditer(unread):
         rest.append(key("Not supported", "unknown", "This block is incomplete, or not a type that can be read here.")
                     | {"name": m[1]})
+    for line in re.split(r"[\r\n]+", unread):
+        if not SSH_KEY_RE.search(line) and (name := _ssh_type_without_key(line)):
+            rest.append(key("Unreadable", "unknown", "This line has no key of a type that can be read here. If the key "
+                            "was split over several lines, join them.") | {"name": name})
     lines = list(SSH_KEY_RE.finditer(text))
     left_out += len(rest[MAX_KEYS:]) + len(lines[MAX_KEYS:])
     found += rest[:MAX_KEYS]

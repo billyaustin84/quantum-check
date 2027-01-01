@@ -77,7 +77,8 @@ class Paste(unittest.TestCase):
     def test_hostile_text_is_fast(self):
         for chunk in ("BEGIN ", "-----BEGIN PUBLIC KEY-----a", "-----BEGIN PGP PUBLIC KEY BLOCK-----a", "ssh-", "ssh-a ",
                       "-----BEGIN PGP PUBLIC KEY BLOCK------a", "-----BEGIN ", "-----BEGIN X-----", "---- BEGIN SSH2 ",
-                      "@revoked h ssh-rsa AAAAB ", "a," * 600 + " ssh-rsa AAAAB\n", "ssh-rsa AAAAB\n"):
+                      "@revoked h ssh-rsa AAAAB ", "a," * 600 + " ssh-rsa AAAAB\n", "ssh-rsa AAAAB\n",
+                      "ssh-rsa\n", "ssh-rsa ", '"', '\\"', '" ssh-rsa ', "a AAAA" + "B" * 20 + " ", "x509v3-", "@a "):
             start = time.monotonic()
             keys.scan_text(chunk * (400_000 // len(chunk)))
             self.assertLess(time.monotonic() - start, 2, chunk)
