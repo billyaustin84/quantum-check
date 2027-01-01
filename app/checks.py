@@ -387,30 +387,41 @@ async def check_mail(domain):
 
 
 async def check_dkim(domain):
+    failed = 0
+
     async def one(sel):
+        nonlocal failed
         try:
-            for r in await lookup(f"{sel}._domainkey.{domain}", "TXT"):
-                txt = re.sub(r"\s", "", b"".join(r.strings).decode("ascii", "replace"))
-                if not (m := re.search(r"(?:^|;)p=([A-Za-z0-9+/=]+)", txt)):
-                    continue
-                raw = base64.b64decode(m[1])
+            records = await lookup(f"{sel}._domainkey.{domain}", "TXT")
+        except dns.exception.DNSException:
+            failed += 1
+            return None
+        for r in records:
+            txt = re.sub(r"\s", "", b"".join(r.strings).decode("ascii", "replace"))
+            # A wildcard record can answer with something else, such as "v=DMARC1; p=reject".
+            if re.search(r"(?:^|;)v=(?!DKIM1(?:;|$))", txt) or not (m := re.search(r"(?:^|;)p=([^;]+)", txt)):
+                continue  # an empty p= means the key was revoked
+            try:
+                raw = base64.b64decode(m[1], validate=True)
                 k = keys.curve("Ed25519") if "k=ed25519" in txt else await asyncio.to_thread(keys.spki, raw)
-                return item(f"Selector {sel}", k["label"], k["status"], k["note"])
-        except (dns.exception.DNSException, ValueError):
-            pass
+            except ValueError:
+                k = keys.key("unreadable", "unknown", "Could not read this key.")
+            return item(f"Selector {sel}", k["label"], k["status"], k["note"])
 
     items = [i for i in await asyncio.gather(*map(one, DKIM_SELECTORS)) if i]
+    lookups = f"{failed} of {len(DKIM_SELECTORS)} DNS lookups failed, so there may be keys we missed. Try again later."
     if not items:
-        return []
-    status = keys.worst_or_unknown(i["status"] for i in items)
+        return [finding("Outgoing mail (DKIM)", "identity", "unknown", "Could not check DKIM keys", lookups)] if failed else []
+    status = keys.worst_or_unknown([i["status"] for i in items] + ["unknown"] * bool(failed))
     unrated = sum(i["status"] == "unknown" for i in items)
     missed = keys.unrated(unrated, len(items), "DKIM key")
     return [finding("Outgoing mail (DKIM)", "identity", status,
                     {"act": "DKIM keys need replacing", "interim": "DKIM keys are an acceptable stopgap",
-                     "ok": "DKIM keys are post-quantum"}.get(status, missed),
+                     "ok": "DKIM keys are post-quantum"}.get(
+                        status, missed if unrated else "Some DKIM keys could not be looked up"),
                     "Breaking a DKIM key lets someone forge mail from this domain. There is no post-quantum DKIM "
                     "standard yet. Only common selector names were checked, so there may be other keys."
-                    + (f" {missed}." if unrated else ""),
+                    + (f" {missed}." if unrated else "") + (f" {lookups}" if failed else ""),
                     "Rotate to RSA-2048 or longer and delete old selectors." if status == "act" else "", items)]
 
 

@@ -78,6 +78,15 @@ def gpg_finding(groups):
                     "act": "GPG keys should be replaced"}.get(status, missed), detail, fix, items)
 
 
+def _gpg_keys(armoured, packets="", key_id=""):
+    """Parsed keys, or a placeholder so that one we can't read still shows up in the report."""
+    try:
+        parsed = keys.pgp_keys(armoured or base64.b64decode(packets))
+    except (ValueError, binascii.Error):
+        parsed = []
+    return parsed or [keys.key("unreadable", "unknown") | {"key_id": key_id, "primary": True, "encrypts": False}]
+
+
 async def github(session, user):
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "quantum-check"}
     if token := os.environ.get("GITHUB_TOKEN"):
@@ -101,10 +110,7 @@ async def github(session, user):
 
     groups = []
     for g in gpg:
-        try:
-            parsed = keys.pgp_keys(g["raw_key"] if g.get("raw_key") else base64.b64decode(g["public_key"]))
-        except (ValueError, binascii.Error):
-            parsed = [keys.key("unreadable", "unknown") | {"key_id": g.get("key_id", ""), "primary": True, "encrypts": False}]
+        parsed = _gpg_keys(g.get("raw_key"), g.get("public_key") or "", g.get("key_id", ""))
         expired = g.get("expires_at") and g["expires_at"] < _now()
         inactive = "revoked" if g.get("revoked") else "expired" if expired else ""
         groups.append((parsed, inactive, {k["key_id"]: k for k in [g, *g.get("subkeys", [])]}))
@@ -124,12 +130,9 @@ async def gitlab(session, user):
             return await r.text()
 
     ssh, gpg = await get("keys"), await get("gpg")
-    groups = []
-    for m in keys.PGP_RE.finditer(gpg):
-        try:
-            groups.append((keys.pgp_keys(m[0]), "", {}))
-        except (ValueError, binascii.Error):
-            pass
+    # Split at each header, so that a damaged block still counts as a key.
+    groups = [(_gpg_keys(block), "", {}) for block in re.split(r"(?=-----BEGIN PGP PUBLIC KEY BLOCK-----)", gpg)
+              if block.strip()]
     return [ssh_finding("SSH keys", [(line, "") for line in ssh.splitlines() if line.strip()], "gitlab", "login"),
             gpg_finding(groups)]
 
