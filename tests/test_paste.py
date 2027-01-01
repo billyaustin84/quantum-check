@@ -88,6 +88,44 @@ class Formats(unittest.TestCase):
             keys.scan_text("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nAAAA")
 
 
+class BrokenLines(unittest.TestCase):
+    def names(self, *lines):
+        found, _ = keys.scan_text("\n".join(lines))
+        for k in found:
+            self.assertNotIn("secret", json.dumps(k))
+        return [k["name"] for k in found if k["status"] == "unknown"]
+
+    def test_wrapped_after_type(self):
+        kind, data, comment = ED25519.split(" ", 2)
+        for before in ("", "secret.example ", 'command="/opt/secret \\"run\\" ssh-rsa",no-pty ', "no-pty,restrict ",
+                       "@cert-authority *.secret.example ", 'command="secret never closed ', '  from="secret" '):
+            f = paste(f"{before}{kind}", f"{data} {comment}", MLDSA)
+            self.assertEqual((f["status"], f["title"]), ("unknown", "1 of 2 keys could not be rated"), before)
+            self.assertEqual(f["items"][0]["name"], "ssh-ed25519")
+            self.assertEqual(self.names(f"{before}{kind}", f"{data} secret"), ["ssh-ed25519"], before)
+
+    def test_unknown_types(self):
+        data = "AAAA" + "B" * 60
+        for kind in ("x509v3-ssh-rsa", "x509v3-sign-rsa", "x509v3-ecdsa-sha2-nistp256", "x509v3-rsa2048-sha256",
+                     "webauthn-sk-ecdsa-sha2-nistp256@openssh.com"):
+            for line in (f"{kind} {data} secret", f"{kind} MIIB secret", f'command="secret",no-pty {kind} {data} secret'):
+                self.assertEqual(self.names(line, MLDSA), [kind], line)
+                self.assertEqual(paste(line, MLDSA)["status"], "unknown")
+        self.assertEqual(self.names(f"new-secret-type {data}"), ["SSH key"])  # not a type we know, so not shown
+
+    def test_damaged_key_data(self):
+        self.assertEqual(self.names("ssh-rsa <secret>", "host.example ssh-rsa          " + "AAAA" * 9), ["ssh-rsa"] * 2)
+
+    def test_ordinary_lines_are_ignored(self):
+        self.assertEqual(self.names(
+            "# ssh-rsa", "  # old x509v3-ssh-rsa AAAABBBBBBBBBBBBBBBBBBBBBBBBBBBB", "", "These are my old ssh-rsa keys",
+            "ssh-keygen -t ed25519", "ssh-key for the server", MLDSA + " was ssh-rsa", P384, 'echo "x ssh-rsa"'), [])
+
+    def test_counted_with_the_limit(self):
+        with mock.patch.object(keys, "MAX_KEYS", 2):
+            self.assertIn("1 more key was not checked", paste(*["ssh-rsa"] * 3)["detail"])
+
+
 class Names(unittest.TestCase):
     def name(self, line):
         [k], _ = keys.scan_text("# a comment\n" + line + "\n")
@@ -126,6 +164,18 @@ class Names(unittest.TestCase):
 
 
 class Web(unittest.IsolatedAsyncioTestCase):
+    async def test_size_limit(self):
+        async with TestClient(TestServer(main.create_app(Store(":memory:")))) as client:
+            for bits in (2048, 4096):
+                key = rsa_line(bits).removesuffix(" me@host")
+                text = "\n".join(f"server{i}.example {key}" for i in range(keys.MAX_KEYS))
+                r = await client.post("/api/check", json={"kind": "paste", "targets": text})
+                [finding] = (await r.json(content_type=None))["report"]["results"][0]["findings"]
+                self.assertEqual((r.status, finding["status"], len(finding["items"])), (200, "interim", keys.MAX_KEYS))
+            r = await client.post("/api/check", json={"kind": "paste", "targets": "x" * (main.MAX_MB * 1024 * 1024)})
+            self.assertEqual((r.status, r.content_type), (413, "application/json"))
+            self.assertIn("The limit is 2 MB", (await r.json())["error"])
+
     async def test_errors_are_still_400(self):
         async with TestClient(TestServer(main.create_app(Store(":memory:")))) as client:
             for text, error in ((block("PRIVATE KEY"), "private key"), ("hello", "No public keys found")):

@@ -5,8 +5,10 @@ from unittest import mock
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from app import checks, main
+from app import accounts, checks, main
 from app.store import Store
+
+from .test_keys import ssh
 
 NASTY = "<script>alert(1)</script>"
 
@@ -116,6 +118,29 @@ class Overall(unittest.TestCase):
             r = main.summarise([main.result("x", findings(s)) for s in statuses])
             self.assertEqual(r["overall"], overall)
             self.assertTrue(r["headline"].startswith(headline), r)
+
+    def test_partly_rated(self):
+        """ "Nothing to rate" would be wrong when a finding is unknown only because of some of its items."""
+        pq, p384 = ssh("ssh-mldsa44-ed25519", b"x" * 1344), ssh("ecdsa-sha2-nistp384", b"nistp384", b"x" * 97)
+        unreadable = "ssh-rsa AAAAnotakey"
+        everything, some = "Everything we could rate uses post-quantum", "Some of what we could rate isn't post-quantum"
+
+        def paste(*lines):
+            return accounts.scan_paste("\n".join(lines))
+
+        def account(*lines):
+            return [accounts.ssh_finding("SSH login keys", [(x, "") for x in lines], "github", "login"),
+                    accounts.gpg_finding([])]
+        for scan in (paste, account):
+            for lines, line in (((pq, unreadable), everything), ((p384, unreadable), some), ((pq, p384, unreadable), some)):
+                one = main.result("x", scan(*lines))
+                failed = {"target": "z", "error": "No."}
+                for r in (one, main.summarise([one, main.result("y", findings("unknown"))]), main.summarise([one, failed]),
+                          main.summarise([one, main.result("y", findings("ok"))])):
+                    self.assertEqual((r["overall"], r["headline"]), ("unknown", "Not everything could be rated"))
+                    self.assertTrue(r["subline"].startswith(line), r)
+            r = main.result("x", scan(unreadable, unreadable))
+            self.assertEqual((r["overall"], r["headline"]), ("unknown", "Nothing to rate"))
 
     def test_failed_targets_count_as_unknown(self):
         failed = {"target": "y", "error": "No."}

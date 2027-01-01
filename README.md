@@ -129,7 +129,8 @@ This is a quick outside view, not a full audit.
 - If a server has both RSA and ECDSA certificates, only the one it gives this client is checked.
 - Only the three highest-priority mail servers and common DKIM selector names are checked.
 - SSH host keys are rated by type. The size of RSA host keys isn't measured.
-- Up to 200 PEM blocks and 2,000 SSH keys can be pasted at once. The report says if any were left out.
+- Up to 200 PEM blocks and 2,000 SSH keys can be pasted at once, in up to 2 MB of text. The report says if any were
+  left out.
 - HTTP/3 isn't tested separately.
 
 ## Troubleshooting
