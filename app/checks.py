@@ -137,12 +137,14 @@ async def handshake(host, ip, port, groups, starttls=None, tls13=False):
 def fetch_chain(host, ip, port):
     """(DER chain, trust error or None). Verified chains include the root from our trust store."""
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with socket.create_connection((ip, port), TIMEOUT) as s, ctx.wrap_socket(s, server_hostname=host) as t:
             return t.get_verified_chain(), None
     except ssl.SSLCertVerificationError as e:
         error = e.verify_message
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
     with socket.create_connection((ip, port), TIMEOUT) as s, ctx.wrap_socket(s, server_hostname=host) as t:
         return t.get_unverified_chain(), error

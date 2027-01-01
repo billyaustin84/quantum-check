@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start
+        run: docker compose up -d --build
+      - name: Unit tests
+        run: docker compose exec -T quantum-check python -m unittest -v
+      - name: The page loads
+        run: curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/ | grep -q "Quantum check"
+      - name: Logs
+        if: failure()
+        run: docker compose logs

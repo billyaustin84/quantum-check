@@ -1,5 +1,6 @@
 import base64
 import subprocess
+import time
 import unittest
 
 from app import checks, keys
@@ -45,8 +46,16 @@ class Paste(unittest.TestCase):
         self.assertEqual([k["status"] for k in keys.scan_text(text)], ["act", "interim", "unknown"])
 
     def test_private_key_refused(self):
-        with self.assertRaises(PermissionError):
-            keys.scan_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc")
+        for text in ("-----BEGIN OPENSSH PRIVATE KEY-----\nabc", "PuTTY-User-Key-File-3: ssh-ed25519\nabc"):
+            with self.assertRaises(PermissionError):
+                keys.scan_text(text)
+
+    def test_hostile_text_is_fast(self):
+        for chunk in ("BEGIN ", "-----BEGIN PUBLIC KEY-----a", "-----BEGIN PGP PUBLIC KEY BLOCK-----a", "ssh-", "ssh-a ",
+                      "-----BEGIN PGP PUBLIC KEY BLOCK------a"):
+            start = time.monotonic()
+            keys.scan_text(chunk * (400_000 // len(chunk)))
+            self.assertLess(time.monotonic() - start, 2, chunk)
 
     def test_certificates(self):
         for args, label, status in ((["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], "ECDSA P-256", "act"),
@@ -69,6 +78,9 @@ class PGP(unittest.TestCase):
         a, b = keys.pgp_keys(data)
         self.assertEqual((a["label"], a["status"], a["primary"]), ("Ed25519", "act", True))
         self.assertEqual((b["label"], b["status"], b["encrypts"]), ("ML-KEM-768 + X25519", "ok", True))
+        armour = ("-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: a-b -- c\n\n" + base64.b64encode(data).decode()
+                  + "\n=abcd\n-----END PGP PUBLIC KEY BLOCK-----\n")
+        self.assertEqual([k["label"] for k in keys.scan_text(armour * 2)], ["Ed25519", "ML-KEM-768 + X25519"] * 2)
 
 
 class Targets(unittest.TestCase):
