@@ -20,6 +20,16 @@ def worst(statuses):
     return max(rated, key=ORDER.get) if rated else "unknown"
 
 
+def worst_or_unknown(statuses):
+    """For one group of keys: something we couldn't rate may be the weakest, so only "act" outranks it."""
+    statuses = set(statuses)
+    return "unknown" if "unknown" in statuses and "act" not in statuses else worst(statuses)
+
+
+def unrated(n, total, what="key"):
+    return f"{n} of {total} {what}{'s' if total != 1 else ''} could not be rated"
+
+
 def key(label, status, note=""):
     return {"label": label, "status": status, "note": note}
 
@@ -154,9 +164,8 @@ def _ssh_certificate(blob, base, v01):
     ca = _ssh_ca(r.string())
     r.string()  # signature
     r.end()
-    both = {inner["status"], ca["status"]}
-    status = "unknown" if "unknown" in both and "act" not in both else worst(both)
-    return key(f"{inner['label']} certificate, CA key {ca['label']}", status,
+    return key(f"{inner['label']} certificate, CA key {ca['label']}",
+               worst_or_unknown((inner["status"], ca["status"])),
                f"Certified key: {inner['note']} CA key: {ca['note']}")
 
 

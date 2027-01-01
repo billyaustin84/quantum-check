@@ -49,7 +49,18 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def verdict(overall, findings, targets=1):
+def rate(findings, failed=0):
+    """Overall status for one target, or for a whole list in which `failed` targets couldn't be checked.
+
+    Only a clean result is withheld when something wasn't checked. Most home networks block port 25, so letting
+    "unknown" outrank "interim" here would make nearly every domain "Not tested".
+    """
+    statuses = [f["status"] for f in findings] + ["unknown"] * failed
+    status = keys.worst(statuses)
+    return "unknown" if status == "ok" and "unknown" in statuses else status
+
+
+def verdict(overall, findings, targets=1, failed=0):
     """Headline and supporting line for one target, or for a whole list."""
     acts = [f for f in findings if f["status"] == "act"]
     untested = sum(f["status"] == "unknown" for f in findings)
@@ -63,22 +74,34 @@ def verdict(overall, findings, targets=1):
         head, line = f"Fine for now, not finished{where}", "Nothing urgent, but some parts still rely on stopgap algorithms."
     elif overall == "ok":
         head, line = f"Ready for post-quantum{where}", "Everything we could rate uses post-quantum algorithms."
+    elif any(f["status"] == "ok" for f in findings):
+        head, line = "No problems found, but not everything was checked", "Everything we could rate uses post-quantum algorithms."
     else:
         head, line = "Nothing to rate", "We didn't find any keys or services we could assess."
+    if failed:
+        line += f" {failed} of {targets + failed} targets couldn't be checked."
     if untested:
         line += f" {untested} check{'s' if untested > 1 else ''} couldn't be completed, so this may be incomplete."
     return {"headline": head, "subline": line}
 
 
 def result(target, findings):
-    overall = keys.worst(f["status"] for f in findings)
+    overall = rate(findings)
     return {"target": target, "overall": overall, "findings": findings} | verdict(overall, findings)
 
 
+def summarise(results):
+    """Overall status and verdict for a whole report."""
+    good = [r for r in results if "error" not in r]
+    findings, failed = [f for r in good for f in r["findings"]], len(results) - len(good)
+    overall = rate(findings, failed)
+    return {"overall": overall} | verdict(overall, findings, len(good), failed)
+
+
 def with_verdict(report):
-    """The list-level verdict is derived, so it isn't stored."""
-    good = [r for r in report["results"] if "error" not in r]
-    return report | verdict(report["overall"], [f for r in good for f in r["findings"]], len(good))
+    """Verdicts are worked out again on reading, so older reports follow the current rules too."""
+    results = [r if "error" in r else r | result(r["target"], r["findings"]) for r in report["results"]]
+    return report | {"results": results} | summarise(results)
 
 
 def split_targets(text):
@@ -143,14 +166,13 @@ async def check(request):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
             results = await asyncio.gather(*map(one, targets))
 
-    good = [r for r in results if "error" not in r]
-    if not good:
+    if all("error" in r for r in results):
         await send({"error": " ".join(dict.fromkeys(r["error"] for r in results))})
         return response
     names = [r["target"] for r in results]
     report = {"created_at": now(), "kind": kind, "results": results,
               "title": ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else ""),
-              "overall": keys.worst(r["overall"] for r in good)}
+              "overall": summarise(results)["overall"]}
     report["id"] = request.app[STORE].add(report)
     await send({"report": with_verdict(report)})
     return response
@@ -193,6 +215,7 @@ async def index(_):
 def create_app(store=None):
     app = web.Application(middlewares=[guard], client_max_size=512 * 1024)
     app[STORE] = store or Store()
+    app[STORE].update_ratings(lambda results: summarise(results)["overall"])
     app.on_response_prepare.append(add_headers)
     app.add_routes([
         web.get("/", index), web.static("/static", STATIC), web.post("/api/check", check),

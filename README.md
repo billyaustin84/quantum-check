@@ -59,7 +59,7 @@ Each report answers two questions:
 | **Stopgap** | RSA-2048 or longer, P-384 or P-521. Acceptable for now |
 | **Act now** | No post-quantum key exchange, any elliptic curve other than P-384 or P-521 (such as P-256, X25519, Ed25519 or Ed448), RSA under 2048 bits, or DSA |
 | **Not rated** | Nothing to assess, for example when DNSSEC isn't enabled |
-| **Not tested** | The check couldn't be completed, so the report may be incomplete |
+| **Not tested** | Something couldn't be checked or recognised, so the report may be incomplete |
 
 ### Why are Ed25519 and P-256 marked "Act now"?
 
