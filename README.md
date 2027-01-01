@@ -35,7 +35,7 @@ Open <http://localhost:8080>. To use another port, run `PORT=9000 docker compose
 | Domain | `example.com` | HTTPS key exchange and the whole certificate chain (also for `www.`), mail servers, DKIM keys, SSH on port 22, DNSSEC keys |
 | Domain | `mail.example.com:993` | TLS key exchange and certificate chain on that port. The port must speak TLS from the start, not STARTTLS |
 | Git account | GitHub or GitLab.com username | Published SSH login keys and GPG keys, plus SSH signing keys on GitHub |
-| Paste keys | Public keys | `authorized_keys`, `known_hosts`, `*.pub` files, PEM certificates and PGP public keys |
+| Paste keys | Public keys | `authorized_keys`, `known_hosts`, `*.pub` files, PEM certificates and public keys, and PGP public keys |
 | This browser | Nothing | The key exchange your browser negotiates with www.cloudflare.com |
 
 Separate several domains or usernames with commas, spaces or new lines, up to 50 at a time. They become one combined
@@ -114,8 +114,9 @@ Set these in your shell, or in a `.env` file next to `compose.yaml`:
 - There is no login, so it only listens on `127.0.0.1`. Don't expose it to a network as it is.
 - There is no telemetry. It contacts the hosts you scan, your DNS servers, and GitHub, GitLab.com or Cloudflare when you
   use those checks.
-- Pasted keys stay on your machine. Only names, comments, fingerprints, types and ratings are saved. Private keys are
-  refused before they leave the browser.
+- Pasted keys stay on your machine. Only names, comments, host names from `known_hosts`, fingerprints, types and
+  ratings are saved. `authorized_keys` options are never shown or saved. Private keys are refused before they leave the
+  browser.
 - Private addresses are blocked by default, and other websites can't drive the scanner through your browser.
 - The container runs as an unprivileged user with a read-only filesystem and no capabilities.
 
@@ -128,6 +129,7 @@ This is a quick outside view, not a full audit.
 - If a server has both RSA and ECDSA certificates, only the one it gives this client is checked.
 - Only the three highest-priority mail servers and common DKIM selector names are checked.
 - SSH host keys are rated by type. The size of RSA host keys isn't measured.
+- Up to 200 PEM blocks and 2,000 SSH keys can be pasted at once. The report says if any were left out.
 - HTTP/3 isn't tested separately.
 
 ## Troubleshooting

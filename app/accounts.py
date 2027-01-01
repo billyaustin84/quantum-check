@@ -148,17 +148,25 @@ async def scan_account(session, provider, user):
 
 
 def scan_paste(text):
-    found = keys.scan_text(text)
+    found, left_out = keys.scan_text(text)
     if not found:
         raise BadTarget("No public keys found. Paste SSH public keys, PEM certificates or PGP public keys.")
-    status = keys.worst_or_unknown(k["status"] for k in found)
-    bad, unrated = (sum(k["status"] == s for k in found) for s in ("act", "unknown"))
-    missed = keys.unrated(unrated, len(found))
+    items = [item(k["name"], k["label"], k["status"], k["note"]) for k in found]
+    active = [k["status"] for k in found if k["status"] != "info"]
+    if not active and not left_out:
+        return [finding("Pasted keys", "identity", "info", "Only revoked keys", "Revoked keys aren't rated.", items=items)]
+    status = keys.worst_or_unknown(active + ["unknown"] * bool(left_out))
+    bad, unrated = active.count("act"), active.count("unknown")
+    detail = "Someone able to break one of these keys could impersonate its owner."
+    if unrated:
+        detail += f" {keys.unrated(unrated, len(active))}, so check by hand."
+    if left_out:
+        detail += (f" {left_out} more key{'s were' if left_out > 1 else ' was'} not checked, because there are too many "
+                   "to check at once. Paste the rest separately.")
     title = {"ok": "All keys are post-quantum", "interim": "These keys are an acceptable stopgap",
-             "act": f"{bad} of {len(found)} key{'s' if len(found) > 1 else ''} should be replaced"}.get(
-        status, missed)
+             "act": f"{bad} of {len(active)} key{'s' if len(active) > 1 else ''} should be replaced"}.get(
+        status, f"{left_out} key{'s were' if left_out > 1 else ' was'} not checked" if left_out else
+        keys.unrated(unrated, len(active)))
     fix = ("SSH: ssh-keygen -t mldsa44-ed25519 if both ends run OpenSSH 10.6+, otherwise ssh-keygen -t ecdsa -b 384. "
            "Certificates: reissue with P-384 or RSA-3072.") if status == "act" else ""
-    return [finding("Pasted keys", "identity", status, title, "Someone able to break one of these keys could "
-                    "impersonate its owner." + (f" {missed}, so check by hand." if unrated else ""),
-                    fix, [item(k["name"], k["label"], k["status"], k["note"]) for k in found])]
+    return [finding("Pasted keys", "identity", status, title, detail, fix, items)]

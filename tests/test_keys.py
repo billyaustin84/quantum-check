@@ -67,7 +67,7 @@ class Paste(unittest.TestCase):
     def test_mixed_text(self):
         text = "\n".join(["# my keys", 'command="x",no-pty ' + ssh("ssh-ed25519", b"x" * 32),
                           "host.example " + rsa_line(3072), "ssh-rsa AAAAnotakey"])
-        self.assertEqual([k["status"] for k in keys.scan_text(text)], ["act", "interim", "unknown"])
+        self.assertEqual([k["status"] for k in keys.scan_text(text)[0]], ["act", "interim", "unknown"])
 
     def test_private_key_refused(self):
         for text in ("-----BEGIN OPENSSH PRIVATE KEY-----\nabc", "PuTTY-User-Key-File-3: ssh-ed25519\nabc"):
@@ -76,7 +76,8 @@ class Paste(unittest.TestCase):
 
     def test_hostile_text_is_fast(self):
         for chunk in ("BEGIN ", "-----BEGIN PUBLIC KEY-----a", "-----BEGIN PGP PUBLIC KEY BLOCK-----a", "ssh-", "ssh-a ",
-                      "-----BEGIN PGP PUBLIC KEY BLOCK------a"):
+                      "-----BEGIN PGP PUBLIC KEY BLOCK------a", "-----BEGIN ", "-----BEGIN X-----", "---- BEGIN SSH2 ",
+                      "@revoked h ssh-rsa AAAAB ", "a," * 600 + " ssh-rsa AAAAB\n", "ssh-rsa AAAAB\n"):
             start = time.monotonic()
             keys.scan_text(chunk * (400_000 // len(chunk)))
             self.assertLess(time.monotonic() - start, 2, chunk)
@@ -91,7 +92,7 @@ class Paste(unittest.TestCase):
                                     (["ML-DSA-65"], "ML-DSA-65", "ok")):
             pem = subprocess.run(["openssl", "req", "-x509", "-nodes", "-keyout", "/dev/null", "-subj", "/CN=a, b",
                                   "-newkey", *args], capture_output=True, text=True, check=True).stdout
-            [k] = keys.scan_text(pem)
+            [k], _ = keys.scan_text(pem)
             self.assertEqual((k["label"], k["status"], k["name"]), (label, status, "a, b"))
 
 
@@ -107,7 +108,7 @@ class Paste(unittest.TestCase):
                                     (["ML-DSA-87"], "ML-DSA-87", "ok")):
             private = subprocess.run(["openssl", "genpkey", "-algorithm", *args], capture_output=True, check=True).stdout
             pem = subprocess.run(["openssl", "pkey", "-pubout"], input=private, capture_output=True, check=True).stdout
-            [k] = keys.scan_text(pem.decode())
+            [k], _ = keys.scan_text(pem.decode())
             self.assertEqual((k["label"], k["status"]), (label, status))
 
 
@@ -121,7 +122,7 @@ class DNSSEC(unittest.TestCase):
 
 class PGP(unittest.TestCase):
     def test_real_gnupg_key(self):
-        self.assertEqual([(k["label"], k["status"]) for k in keys.scan_text(GNUPG_ED448)],
+        self.assertEqual([(k["label"], k["status"]) for k in keys.scan_text(GNUPG_ED448)[0]],
                          [("Ed448", "act"), ("X448", "act")])
 
     def test_curves(self):
@@ -152,7 +153,7 @@ class PGP(unittest.TestCase):
         self.assertEqual((b["label"], b["status"], b["encrypts"]), ("ML-KEM-768 + X25519", "ok", True))
         armour = ("-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: a-b -- c\n\n" + base64.b64encode(data).decode()
                   + "\n=abcd\n-----END PGP PUBLIC KEY BLOCK-----\n")
-        self.assertEqual([k["label"] for k in keys.scan_text(armour * 2)], ["Ed25519", "ML-KEM-768 + X25519"] * 2)
+        self.assertEqual([k["label"] for k in keys.scan_text(armour * 2)[0]], ["Ed25519", "ML-KEM-768 + X25519"] * 2)
 
 
 class Targets(unittest.TestCase):

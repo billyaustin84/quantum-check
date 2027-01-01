@@ -324,30 +324,85 @@ def certificate(der):
 
 # ---------------------------------------------------------------- pasted text
 
-def scan_text(text, limit=200):
-    """Find every public key in free text: authorized_keys, known_hosts, PEM, PGP."""
-    if re.search(r"BEGIN (?:[A-Z]{1,16} ){0,4}PRIVATE KEY|PuTTY-User-Key-File", text):
+MAX_PEM = 200  # each of these starts an openssl process
+MAX_KEYS = 2000  # everything else is parsed in memory
+PEM_RE = re.compile(r"-----BEGIN (CERTIFICATE|(?:RSA )?PUBLIC KEY)-----([^-]*)-----END \1-----")
+BEGIN_RE = re.compile(r"-{4,5} ?BEGIN ([A-Za-z0-9 ]{1,64}?) ?-{4,5}")  # RFC 4716 (SSH2) uses four dashes and spaces
+PRIVATE_RE = re.compile(r"BEGIN (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY|PuTTY-User-Key-File")
+
+# What comes before the key type on a known_hosts line: an optional marker, then one word listing the hosts.
+HOSTS_RE = re.compile(r"[ \t]*(?:@(cert-authority|revoked)[ \t]+)?([^ \t]+)[ \t]+")
+HOST_RE = re.compile(r"!?(?:[\w.:*?%-]+|\[[\w.:*?%-]+\]:\d{1,5})", re.A)
+# authorized_keys lines can start with options instead. Any with a value has an "=", which no host name does.
+OPTION_RE = re.compile(r"no-.*|agent-forwarding|cert-authority|port-forwarding|pty|restrict|user-rc|verify-required"
+                       r"|x11-forwarding", re.I)
+
+
+def _known_host(text, start):
+    """(host names, marker) for the key at `start`. Names are "" unless this is clearly a known_hosts line."""
+    before = re.split(r"[\r\n]", "\n" * (start <= 1024) + text[max(0, start - 1024):start])
+    m = HOSTS_RE.fullmatch(before[-1]) if len(before) > 1 else None
+    if not m:
+        return "", None
+    hosts = m[2].split(",")
+    if m[2].startswith("|1|"):
+        return "hashed host", m[1]
+    if all(HOST_RE.fullmatch(h) and not OPTION_RE.fullmatch(h) for h in hosts):
+        names = ", ".join(hosts)
+        return names if len(names) <= 200 else names[:199] + "…", m[1]
+    return "", m[1]
+
+
+def scan_text(text):
+    """Find every public key in free text: authorized_keys, known_hosts, PEM, PGP.
+
+    Returns (keys, how many more were left out).
+    """
+    if PRIVATE_RE.search(text):
         raise PermissionError("That contains a private key. Only paste public keys, and treat that "
                               "private key as exposed if it has left your machine.")
-    found = []
+    found, left_out = [], 0
 
-    def add(name, parse, *args):
+    def parsed(parse, *args):
         try:
-            k = parse(*args)
+            return parse(*args)
         except (ValueError, binascii.Error, StopIteration) as e:
-            k = key("Unreadable", "unknown", str(e) or "Could not parse this key.")
-        found.append(k | {"name": name(k) if callable(name) else name})
+            return key("Unreadable", "unknown", str(e) or "Could not parse this key.")
 
-    for m in list(re.finditer(r"-----BEGIN (CERTIFICATE|PUBLIC KEY)-----([^-]*)-----END \1-----", text, re.S))[:limit]:
-        def parse(body=m[2], fn=certificate if m[1] == "CERTIFICATE" else spki):
-            return fn(base64.b64decode(re.sub(r"\s+", "", body)))
-        add(lambda k: k.get("subject") or "PEM public key", parse)
-    for m in list(PGP_RE.finditer(text))[:limit]:
+    def pem(kind, body):
+        der = base64.b64decode(re.sub(r"\s+", "", body))
+        return certificate(der) if kind == "CERTIFICATE" else spki(der)
+
+    blocks = list(PEM_RE.finditer(text))
+    left_out += len(blocks[MAX_PEM:])
+    for m in blocks[:MAX_PEM]:
+        k = parsed(pem, m[1], m[2])
+        found.append(k | {"name": k.get("subject") or "PEM public key"})
+
+    rest = []
+    for m in PGP_RE.finditer(text):
         try:
-            for k in pgp_keys(m[0]):
-                found.append(k | {"name": f"PGP {'primary key' if k['primary'] else 'subkey'} {k['key_id']}".strip()})
+            rest += [k | {"name": f"PGP {'primary key' if k['primary'] else 'subkey'} {k['key_id']}".strip()}
+                     for k in pgp_keys(m[0])]
         except (ValueError, binascii.Error) as e:
-            found.append(key("Unreadable", "unknown", str(e)) | {"name": "PGP key"})
-    for m in list(SSH_KEY_RE.finditer(text))[:limit]:
-        add(lambda k: k.get("comment") or k.get("fingerprint", "SSH key")[:23] + "…", ssh_public_key, m[0])
-    return found[:limit]
+            rest.append(key("Unreadable", "unknown", str(e)) | {"name": "PGP key"})
+    # Any other block, or one of the above that is cut short.
+    for m in BEGIN_RE.finditer(PGP_RE.sub("\n", PEM_RE.sub("\n", text))):
+        rest.append(key("Not supported", "unknown", "This block is incomplete, or not a type that can be read here.")
+                    | {"name": m[1]})
+    lines = list(SSH_KEY_RE.finditer(text))
+    left_out += len(rest[MAX_KEYS:]) + len(lines[MAX_KEYS:])
+    found += rest[:MAX_KEYS]
+    for m in lines[:MAX_KEYS]:
+        k = parsed(ssh_public_key, m[0])
+        fingerprint = k["fingerprint"][:23] + "…" if "fingerprint" in k else ""
+        name, marker = _known_host(text, m.start())
+        if name == "hashed host" or not name:
+            name = f"{name} {fingerprint}".strip() if name else k.get("comment") or fingerprint or "SSH key"
+        if marker == "cert-authority":
+            name += " (certificate authority)"
+        elif marker == "revoked":
+            name += " (revoked)"
+            k |= {"status": "info", "note": "Marked as revoked, so there is nothing to replace."}
+        found.append(k | {"name": name})
+    return found, left_out

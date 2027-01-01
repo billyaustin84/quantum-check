@@ -46,7 +46,7 @@
     <label for="text">Public keys</label>
     <textarea id="text" name="targets" rows="7" spellcheck="false" placeholder="ssh-ed25519 AAAA…" required></textarea>
     <div class="row end"><button class="go">Check keys</button></div>
-    <p class="hint">Paste authorized_keys, known_hosts, *.pub files, PEM certificates or PGP public keys. They stay on this machine, and only the ratings go in the history. Never paste private keys.</p>
+    <p class="hint">Paste authorized_keys, known_hosts, *.pub files, PEM certificates or PGP public keys. They stay on this machine. The history keeps names, comments, known_hosts host names, fingerprints and ratings, but not the keys themselves. Never paste private keys.</p>
   </form>
 
   <form id="panel-browser" role="tabpanel" aria-labelledby="tab-browser" hidden>

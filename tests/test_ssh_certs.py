@@ -85,7 +85,7 @@ class SSHCertificates(unittest.TestCase):
     def test_made_by_ssh_keygen(self):
         """See the comments in the fixture file. Each line's comment is the expected status, key and CA."""
         text = (Path(__file__).parent / "ssh_certs.pub").read_text()
-        found = keys.scan_text(text)
+        found, _ = keys.scan_text(text)
         self.assertEqual(len(found), sum(x.startswith("ssh-") or x.startswith("ecdsa-") for x in text.splitlines()))
         for k in found:
             status, label = k["comment"].split(" ", 1)
