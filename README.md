@@ -48,24 +48,25 @@ server version.
 
 Each report answers two questions:
 
-- **Can recorded data be decrypted later?** This is about key exchange. Traffic captured today can be stored until the
-  encryption breaks, so fix these first.
+- **Can recorded data be decrypted later?** This is about key exchange, and GPG keys used for encryption. Traffic
+  captured today can be stored until the encryption breaks, so fix these first.
 - **Can someone be impersonated?** This is about certificates, host keys and signatures. They only fail once an attack is
   practical, but they take longer to replace.
 
 | Rating | Meaning |
 |---|---|
-| **Ready** | Post-quantum: ML-KEM key exchange, or ML-DSA / SLH-DSA signatures |
+| **Ready** | Post-quantum: ML-KEM key exchange (or `sntrup761` for SSH), or ML-DSA / SLH-DSA signatures |
 | **Stopgap** | RSA-2048 or longer, P-384 or P-521. Acceptable for now |
-| **Act now** | No post-quantum key exchange, any elliptic curve other than P-384 or P-521 (such as P-256, X25519, Ed25519 or Ed448), RSA under 2048 bits, or DSA |
-| **Not rated** | Nothing to assess, for example when DNSSEC isn't enabled |
+| **Act now** | No post-quantum key exchange, any elliptic curve other than P-384 or P-521 (such as P-256, X25519, Ed25519 or Ed448), RSA under 2048 bits, DSA or ElGamal. Also mail servers that don't offer encryption, and certificates that aren't trusted |
+| **Not rated** | Nothing to assess, for example when DNSSEC isn't enabled or a key is revoked or expired |
 | **Not tested** | Something couldn't be checked or recognised, so the report may be incomplete |
 
 ### Why are Ed25519 and P-256 marked "Act now"?
 
 In December 2026 the NSA advised an immediate move to post-quantum cryptography. It listed elliptic curves other than
-P-384 and P-521 among the algorithms to find. Chrome, Let's Encrypt and OpenSSH then moved away from P-256 or Ed25519.
-No attack has been published, and the official line is that there is no immediate, widespread threat.
+P-384 and P-521 among the algorithms to find. Chrome and OpenSSH then moved away from P-256 or Ed25519, and Let's
+Encrypt recommended 384-bit keys for ECDSA certificates. No attack has been published, and the official line is that
+there is no immediate, widespread threat.
 
 Two dates to know:
 
@@ -83,6 +84,7 @@ Public post-quantum certificates weren't available when this was written. Let's 
 |---|---|
 | Website has no post-quantum key exchange | Enable TLS 1.3 and `X25519MLKEM768`. With nginx and OpenSSL 3.5+: `ssl_ecdh_curve X25519MLKEM768:secp384r1:X25519;` |
 | P-256 certificate | Reissue with a P-384 or RSA-3072 key, from a chain without P-256 CAs |
+| Mail server doesn't offer encryption | Enable STARTTLS, then `X25519MLKEM768`. Confirm from another network first, because some strip STARTTLS |
 | SSH server | OpenSSH 10.6+, then add a host key with `ssh-keygen -t mldsa44-ed25519` |
 | GitHub SSH key | `ssh-keygen -t ecdsa -b 384`. GitHub didn't accept post-quantum keys as of mid-December 2026 |
 | GitLab.com SSH key | `ssh-keygen -t mldsa44-ed25519`, using OpenSSH 10.6+ |
@@ -129,15 +131,15 @@ This is a quick outside view, not a full audit.
 - If a server has both RSA and ECDSA certificates, only the one it gives this client is checked.
 - Only the three highest-priority mail servers and common DKIM selector names are checked.
 - SSH host keys are rated by type. The size of RSA host keys isn't measured.
-- Up to 200 PEM blocks and 2,000 SSH keys can be pasted at once, in up to 2 MB of text. The report says if any were
-  left out.
+- Up to 200 PEM blocks, 2,000 PGP keys and 2,000 SSH keys can be pasted at once, in up to 2 MB of text. The report says
+  if any were left out.
 - HTTP/3 isn't tested separately.
 
 ## Troubleshooting
 
 - **Mail servers could not be tested:** many home and cloud networks block outbound port 25. Try another network.
 - **GitHub's hourly request limit is used up:** wait an hour, or set `GITHUB_TOKEN`.
-- **Could not check DNSSEC:** your network may block direct DNS. Set `DNS_SERVERS` to a resolver you can reach. Docker
+- **Could not check DNSSEC or DKIM keys:** your network may block direct DNS. Set `DNS_SERVERS` to a resolver you can reach. Docker
   Desktop's built-in one mishandles DNSSEC lookups.
 - **Port is already allocated:** choose another with `PORT`.
 - **"Unexpected Host header":** open the app as `localhost` or `127.0.0.1`.
