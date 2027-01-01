@@ -39,6 +39,10 @@ class TimedOut(Unreachable):
     pass
 
 
+class NoStartTLS(Unreachable):
+    """Confirmed by smtp_is_plaintext(): the server takes mail but never offers encryption."""
+
+
 class BadTarget(ValueError):
     pass
 
@@ -95,6 +99,39 @@ async def address(host):
 
 # ---------------------------------------------------------------- TLS
 
+async def smtp_is_plaintext(ip, port):
+    """True only if the server greets us, accepts EHLO and doesn't offer STARTTLS.
+
+    Anything else, such as a server that rejects this client, a timeout or STARTTLS being offered, is False.
+    """
+    async def reply():
+        lines = []
+        for _ in range(100):
+            line = await reader.readline()  # raises ValueError past the limit below
+            if not (m := re.fullmatch(rb"(\d{3})(?:([ -])(.*?))?\r?\n", line)):
+                raise ValueError("not an SMTP reply")
+            lines.append(m[3] or b"")
+            if m[2] != b"-":
+                return m[1], lines
+        raise ValueError("SMTP reply is too long")
+
+    writer = None
+    try:
+        async with asyncio.timeout(TIMEOUT):
+            reader, writer = await asyncio.open_connection(ip, port, limit=2048)
+            if (await reply())[0] != b"220":
+                return False
+            writer.write(b"EHLO quantum-check.invalid\r\n")
+            code, lines = await reply()
+            offered = {line.split()[0].upper() for line in lines if line.strip()}
+            return code == b"250" and b"STARTTLS" not in offered
+    except (OSError, TimeoutError, ValueError):
+        return False
+    finally:
+        if writer:
+            writer.close()
+
+
 async def handshake(host, ip, port, groups, starttls=None, tls13=False):
     """One real handshake with openssl. Returns {group, protocol}, group None if refused."""
     target = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
@@ -106,18 +143,30 @@ async def handshake(host, ip, port, groups, starttls=None, tls13=False):
         cmd += ["-tls1_3"]
     proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL,
                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    raw, refused = b"", False
     try:
-        raw, _ = await asyncio.wait_for(proc.communicate(), TIMEOUT)
+        async with asyncio.timeout(TIMEOUT):
+            while chunk := await proc.stdout.read(65536):
+                raw += chunk
+                # openssl carries on regardless, and a plaintext server can then leave it hanging.
+                if starttls and (refused := b"Didn't find STARTTLS" in raw):
+                    break
+            else:
+                await proc.wait()
     except TimeoutError:
         raise TimedOut(f"{host}:{port} did not answer in time") from None
     finally:
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+    if refused:  # openssl also says this when the server turned us away, so ask the server ourselves
+        if starttls == "smtp" and await smtp_is_plaintext(ip, port):
+            raise NoStartTLS(f"{host}:{port} accepts mail but does not offer STARTTLS")
+        raise Unreachable(f"{host}:{port} would not start an encrypted session with this client")
     out = raw.decode("utf-8", "replace")
     if "CONNECTED(" not in out:
         raise Unreachable(f"could not connect to {host}:{port}")
-    if starttls and re.search(r"(?i)didn't find STARTTLS|starttls.*(not supported|failed)", out):
+    if starttls and re.search(r"(?i)starttls.*(not supported|failed)", out):
         raise Unreachable(f"{host}:{port} did not offer STARTTLS")
     proto = re.search(r"^New, (TLSv[\d.]+), Cipher is (?!\(NONE\))", out, re.M)
     if not proto:
@@ -276,9 +325,14 @@ async def check_mail(domain):
     if not hosts:
         return []
 
+    plaintext = set()
+
     async def one(host):
         try:
             r = await handshake(host, await address(host), 25, BROWSER_GROUPS, starttls="smtp")
+        except NoStartTLS as e:
+            plaintext.add(host)
+            return item(host, "no encryption", "act", f"{e}.")
         except (Unreachable, BadTarget) as e:
             return item(host, "not tested", "unknown", str(e))
         if not r["group"]:
@@ -286,19 +340,36 @@ async def check_mail(domain):
         return item(host, f"{r['group']} over {r['protocol']}", "ok" if PQ_KEX.search(r["group"]) else "act")
 
     items = await asyncio.gather(*(one(h) for h in hosts[:3]))
-    status = keys.worst(i["status"] for i in items)
-    if status == "unknown":
-        return [finding("Incoming mail", "secrecy", "unknown", "Mail servers could not be tested",
-                        "None of them completed an encrypted session on port 25. Many home and cloud networks block "
-                        "outbound port 25, so this may be your connection and not the mail server.", items=items)]
-    if status == "ok":
+    # keys.worst() ignores "unknown", which would let one good server hide untested ones.
+    have = {i["status"] for i in items}
+    if plaintext:
+        weak = any(i["status"] == "act" and i["name"] not in plaintext for i in items)
+        return [finding("Incoming mail", "secrecy", "act",
+                        "Mail delivery is not encrypted" if len(plaintext) == len(items) else
+                        "Some mail servers don't offer encryption",
+                        "Mail to a server that doesn't offer STARTTLS travels unencrypted, so anyone on the path can "
+                        "read it today. "
+                        + ("Servers without post-quantum key exchange are also listed: that mail can be recorded and "
+                           "decrypted later. " if weak else "")
+                        + "Some networks intercept port 25 and strip STARTTLS, so confirm this from another network.",
+                        "Enable STARTTLS on the mail server, then X25519MLKEM768, which needs OpenSSL 3.5+. "
+                        "If it's hosted, ask the provider to do both.", items)]
+    if "act" in have:
+        return [finding("Incoming mail", "secrecy", "act", "Mail delivery lacks post-quantum key exchange",
+                        "Mail sent to this domain can be recorded in transit and decrypted later.",
+                        "If you run the mail server, upgrade it to OpenSSL 3.5+ with X25519MLKEM768 enabled. "
+                        "If it's hosted, ask the provider for their ML-KEM timeline.", items)]
+    if have == {"ok"}:
         return [finding("Incoming mail", "secrecy", "ok", "Mail delivery uses post-quantum key exchange",
                         "Servers that support it can deliver mail to this domain over a hybrid ML-KEM connection.",
                         items=items)]
-    return [finding("Incoming mail", "secrecy", "act", "Mail delivery lacks post-quantum key exchange",
-                    "Mail sent to this domain can be recorded in transit and decrypted later.",
-                    "If you run the mail server, upgrade it to OpenSSL 3.5+ with X25519MLKEM768 enabled. "
-                    "If it's hosted, ask the provider for their ML-KEM timeline.", items)]
+    if "ok" in have:
+        return [finding("Incoming mail", "secrecy", "unknown", "Some mail servers could not be tested",
+                        "At least one server uses post-quantum key exchange, but the others didn't complete an "
+                        "encrypted session on port 25. Try again later, or from another network.", items=items)]
+    return [finding("Incoming mail", "secrecy", "unknown", "Mail servers could not be tested",
+                    "None of them completed an encrypted session on port 25. Many home and cloud networks block "
+                    "outbound port 25, so this may be your connection and not the mail server.", items=items)]
 
 
 async def check_dkim(domain):
