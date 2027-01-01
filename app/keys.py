@@ -87,6 +87,79 @@ def _ssh_strings(blob):
         i += 4 + n
 
 
+# Key types, with the number of fields that follow the type name in the key data (from the OpenSSH source).
+SSH_FIELDS = {
+    "ssh-rsa": 2, "ssh-dss": 4, "ssh-ed25519": 1, "sk-ssh-ed25519@openssh.com": 2,
+    "ecdsa-sha2-nistp256": 2, "ecdsa-sha2-nistp384": 2, "ecdsa-sha2-nistp521": 2,
+    "sk-ecdsa-sha2-nistp256@openssh.com": 3, "sk-ecdsa-sha2-nistp384@openssh.com": 3,
+    "ssh-mldsa44-ed25519": 1, "ssh-mldsa87-p384": 1, "ssh-mldsa44-ed25519@openssh.com": 1,
+}
+# ML-DSA certificates end in plain "-cert" from OpenSSH 10.6 on.
+SSH_CERT_RE = re.compile(r"(.+)-cert(-v01@openssh\.com)?")
+
+
+class _Reader:
+    def __init__(self, blob):
+        self.blob, self.pos = blob, 0
+
+    def take(self, n):
+        if self.pos + n > len(self.blob):
+            raise ValueError("truncated key")
+        self.pos += n
+        return self.blob[self.pos - n:self.pos]
+
+    def string(self):
+        return self.take(int.from_bytes(self.take(4)))
+
+    def key(self, name):
+        """Read and rate the fields of a plain key."""
+        fields = [self.string() for _ in range(SSH_FIELDS[name])]
+        if not all(fields):
+            raise ValueError("empty key field")
+        return rsa(int.from_bytes(fields[1]).bit_length()) if name == "ssh-rsa" else ssh_algorithm(name)
+
+    def end(self):
+        if self.pos != len(self.blob):
+            raise ValueError("unexpected data after the key")
+
+
+def _ssh_ca(blob):
+    try:
+        r = _Reader(blob)
+        name = r.string().decode("ascii", "replace")
+        if name not in SSH_FIELDS:  # certificates aren't listed, so one can't sign another
+            return key("unrecognised", "unknown", "Unrecognised algorithm.")
+        out = r.key(name)
+        r.end()
+        return out
+    except ValueError:
+        return key("unreadable", "unknown", "Could not read this key.")
+
+
+def _ssh_certificate(blob, base, v01):
+    """Rate the key inside a certificate and the CA key that signed it; the worse of the two counts."""
+    plain = f"{base}@openssh.com" if v01 and f"{base}@openssh.com" in SSH_FIELDS else base
+    if plain not in SSH_FIELDS:
+        return key(f"{base} certificate", "unknown", "Unrecognised certificate type.")
+    r = _Reader(blob)
+    r.string()  # type
+    r.string()  # nonce
+    inner = r.key(plain)
+    r.take(8 + 4)  # serial, user or host
+    r.string()  # key ID
+    r.string()  # principals
+    r.take(8 + 8)  # valid after, valid before
+    for _ in range(3):  # critical options, extensions, reserved
+        r.string()
+    ca = _ssh_ca(r.string())
+    r.string()  # signature
+    r.end()
+    both = {inner["status"], ca["status"]}
+    status = "unknown" if "unknown" in both and "act" not in both else worst(both)
+    return key(f"{inner['label']} certificate, CA key {ca['label']}", status,
+               f"Certified key: {inner['note']} CA key: {ca['note']}")
+
+
 def ssh_public_key(text):
     """Parse one 'type base64 [comment]' line."""
     m = SSH_KEY_RE.search(text)
@@ -98,7 +171,9 @@ def ssh_public_key(text):
     name = next(strings, b"").decode("ascii", "replace")
     if name != m[1]:
         raise ValueError("key type does not match key data")
-    if name == "ssh-rsa":
+    if cert := SSH_CERT_RE.fullmatch(name):
+        out = _ssh_certificate(blob, cert[1], cert[2])
+    elif name == "ssh-rsa":
         next(strings)  # public exponent
         out = rsa(int.from_bytes(next(strings, b"")).bit_length())
     else:
